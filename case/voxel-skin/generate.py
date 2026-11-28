@@ -562,15 +562,18 @@ def box_and_lid(cut=None):
 # A level cut through a cube corner is an equilateral triangle; the plinth is that
 # triangle, grown outwards, with each side square under one of the three bottom
 # faces. Like the cube it is a folded plate of constant thickness (deck, walls and
-# the three socket plates), open underneath, with the cube's rounded edges.
+# the three socket plates), open underneath, with the cube's rounded edges, printed
+# in the same translucent resin. Baffles on the inside of each wall, at the pitch of
+# the cube's pixels on its skin, give the walls the same grid of square cells.
 # The bottom back right corner goes down: the lid and the USB-C / switch edge stay
 # free, and the port edge sits at mid-height, so the cable leaves sideways.
 STAND_CORNER = (1, -1, -1)  # cube corner that rests in the socket (cube coordinates)
 STAND_CLEAR = 0.3  # gap between cube and socket
-STAND_T = 2.0  # wall thickness
+STAND_T = SKIN  # wall thickness, as the cube's skin
 STAND_H = 0.18 * 2 * OUTER  # plinth height
 STAND_IN_R = 0.26 * 2 * OUTER  # plinth inradius (centre to the middle of a side)
 STAND_LIFT = 4.0  # height of the cube's lowest point above the table
+STAND_RIB_D = 5.0  # how far the wall baffles reach in from the walls
 
 
 def stand_frame():
@@ -617,6 +620,19 @@ def stand():
     t = STAND_T
     outer = _plinth(STAND_IN_R, 0.0, STAND_H, EDGE_R)
     cavity = _plinth(STAND_IN_R - t, -1.0, STAND_H - t, EDGE_R - t) - _to_stand(rounded_cube(-STAND_CLEAR - t))
+    # wall baffles: square to each wall, centred on it, at the cube's pixel pitch on the skin
+    pitch = 2 * W_SKIN / GRID_N
+    ribs = []
+    for n in _side_normals():
+        along = np.array([-n[1], n[0], 0.0])
+        half = math.sqrt(3) * (STAND_IN_R - EDGE_R)  # half the straight part of a side
+        k = int(half // pitch)
+        for i in range(-k, k + 1):
+            c = n * (STAND_IN_R - t - STAND_RIB_D / 2) + along * (i * pitch)
+            rib = box(-STAND_RIB_D / 2 - 0.5, STAND_RIB_D / 2 + 0.5, -BAFFLE / 2, BAFFLE / 2, -3.0, STAND_H + 1)
+            ang = math.degrees(math.atan2(n[1], n[0]))
+            ribs.append(rib.rotate([0, 0, ang]).translate([c[0], c[1], 0]))
+    cavity = cavity - sum_all(ribs)
     return outer - cavity - socket
 
 
