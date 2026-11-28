@@ -557,6 +557,78 @@ def box_and_lid(cut=None):
     return box_ - cut, lid
 
 
+# ---------------------------------------------------------------- stand
+# A low triangular plinth that holds the cube on one corner, body diagonal upright.
+# A level cut through a cube corner is an equilateral triangle; the plinth is that
+# triangle, grown outwards, with each side square under one of the three bottom
+# faces. Like the cube it is a folded plate of constant thickness (deck, walls and
+# the three socket plates), open underneath, with the cube's rounded edges.
+# The bottom back right corner goes down: the lid and the USB-C / switch edge stay
+# free, and the port edge sits at mid-height, so the cable leaves sideways.
+STAND_CORNER = (1, -1, -1)  # cube corner that rests in the socket (cube coordinates)
+STAND_CLEAR = 0.3  # gap between cube and socket
+STAND_T = 2.0  # wall thickness
+STAND_H = 0.18 * 2 * OUTER  # plinth height
+STAND_IN_R = 0.26 * 2 * OUTER  # plinth inradius (centre to the middle of a side)
+STAND_LIFT = 4.0  # height of the cube's lowest point above the table
+
+
+def stand_frame():
+    """(3x3 rotation, offset) taking cube coordinates to stand coordinates: table at z = 0,
+    the socket corner straight down on the z axis."""
+    c = np.array(STAND_CORNER, float) / np.linalg.norm(STAND_CORNER)
+    m = _rotation_to(-c).T  # takes the corner direction to -z
+    lowest = (OUTER - EDGE_R) * math.sqrt(3) + EDGE_R  # centre to the rounded corner
+    return m, np.array([0.0, 0.0, STAND_LIFT + lowest])
+
+
+def _to_stand(m_):
+    rot, off = stand_frame()
+    return m_.transform(np.hstack([rot, off.reshape(3, 1)]))
+
+
+def _side_normals():
+    """Horizontal outward normals of the plinth sides: under the three bottom faces."""
+    rot, _ = stand_frame()
+    out = []
+    for a in range(3):
+        n = np.zeros(3)
+        n[a] = STAND_CORNER[a]
+        v = rot @ n
+        v[2] = 0
+        out.append(v / np.linalg.norm(v))
+    return out
+
+
+def _plinth(in_r, z0, z1, r):
+    """Equilateral triangular prism, inradius in_r, from z0 to z1, every edge rounded to r
+    except along the bottom, which stays flat."""
+    pts = []
+    for n in _side_normals():
+        v = -n * 2 * (in_r - r)  # vertices sit opposite the sides
+        for z in (z0, z1 - r):
+            pts.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
+    return Manifold.batch_hull(pts) ^ box(-200, 200, -200, 200, z0, z1)
+
+
+def stand():
+    """The stand, in stand coordinates (table at z = 0)."""
+    socket = _to_stand(rounded_cube(-STAND_CLEAR))
+    t = STAND_T
+    outer = _plinth(STAND_IN_R, 0.0, STAND_H, EDGE_R)
+    cavity = _plinth(STAND_IN_R - t, -1.0, STAND_H - t, EDGE_R - t) - _to_stand(rounded_cube(-STAND_CLEAR - t))
+    return outer - cavity - socket
+
+
+def stand_to_cube():
+    """4x4 matrix (row-major) taking stand coordinates to cube coordinates, for the viewer."""
+    rot, off = stand_frame()
+    m = np.eye(4)
+    m[:3, :3] = rot.T
+    m[:3, 3] = -rot.T @ off
+    return m
+
+
 def unplace(m, rot):
     return m.rotate([-a for a in rot])
 
@@ -570,7 +642,8 @@ def main():
     out = OUT_DIR
     os.makedirs(out, exist_ok=True)
     box_, lid = box_and_lid()
-    parts = {"box.stl": box_, "lid.stl": unplace(lid, FACES[LID]), "fit_test.stl": fit_test()}
+    parts = {"box.stl": box_, "lid.stl": unplace(lid, FACES[LID]), "fit_test.stl": fit_test(),
+             "stand.stl": stand()}
     vols = {}
     for fname, m in parts.items():
         t = to_trimesh(m)
@@ -589,6 +662,8 @@ def main():
     info = profile_info()
     info["box_cm3"] = round(vols["box.stl"], 1)
     info["lid_cm3"] = round(vols["lid.stl"], 1)
+    info["stand_cm3"] = round(vols["stand.stl"], 1)
+    info["stand_to_cube"] = [round(float(v), 6) for v in stand_to_cube().ravel()]
     with open(os.path.join(out, "profile.json"), "w") as f:
         json.dump(info, f, indent=1)
         f.write("\n")

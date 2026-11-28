@@ -68,6 +68,7 @@ code { font-family: var(--font-mono); font-size: 13px; }
         <button class="tog" id="t-leds" aria-pressed="true">LEDs</button>
         <button class="tog" id="t-clear" aria-pressed="true">Translucent</button>
         <button class="tog" id="t-port" aria-pressed="false">Port close-up</button>
+        <button class="tog" id="t-stand" aria-pressed="false">Stand</button>
         <button class="tog" id="t-spin" aria-pressed="true">Auto-turn</button>
       </div>
     </div>
@@ -83,6 +84,7 @@ code { font-family: var(--font-mono); font-size: 13px; }
       <table>
         <tr><td><a data-stl="box.stl" download>box.stl</a></td><td>× 1. Back, top, bottom, left and right faces in one part, open at the front.</td></tr>
         <tr><td><a data-stl="lid.stl" download>lid.stl</a></td><td>× 1. The front face; holds the USB-C cut-out and switch slot with the bottom face.</td></tr>
+        <tr><td><a data-stl="stand.stl" download>stand.stl</a></td><td>Optional. A chalice-shaped stand that holds the cube on one corner; prints foot down.</td></tr>
         <tr><td><a data-stl="fit_test.stl" download>fit_test.stl</a></td><td>Optional, order first. A cheap slice of one face (pocket lip and clamp ring) to check that a real panel seats in its pocket.</td></tr>
         <tr><td>Material</td><td>Translucent or clear resin for every part. Sand or bead-blast the outside for an even frosted glow.</td></tr>
       </table>
@@ -304,6 +306,28 @@ code { font-family: var(--font-mono); font-size: 13px; }
     faceGroups.forEach(g => g.userData.shell && (g.userData.shell.material = clear ? shellMat : shellSolid));
     clearShell = clear; glowMeshes.forEach(m => m.visible = clear); skinMeshes.forEach(m => m.visible = !clear); return clear; });
   const spinBtn = bind('t-spin', () => (spin = !spin)); spinBtn.setAttribute('aria-pressed', String(spin));
+  // stand: the cube sits on its bottom back right corner; the stand is placed in cube coordinates
+  const standMat = new THREE.MeshStandardMaterial({ color: 0xcfd8e0, roughness: 0.35 });
+  let standMesh = null, onStand = false;
+  const HOME_Q = cube.quaternion.clone();
+  function standQuaternion() {
+    // cube -> stand frame is the inverse of stand_to_cube; then the stand's z axis up the screen
+    const m = new THREE.Matrix4().set(...CFG.stand_to_cube);
+    const q = new THREE.Quaternion().setFromRotationMatrix(m).invert();
+    return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2).multiply(q);
+  }
+  bind('t-stand', () => {
+    onStand = !onStand;
+    if (onStand && !standMesh) {
+      load('stand.stl').then(geo => {
+        standMesh = new THREE.Mesh(geo, standMat); standMesh.matrixAutoUpdate = false;
+        standMesh.matrix.set(...CFG.stand_to_cube); standMesh.visible = onStand; cube.add(standMesh);
+      });
+    }
+    if (standMesh) standMesh.visible = onStand;
+    cube.quaternion.copy(onStand ? standQuaternion() : HOME_Q);
+    return onStand;
+  });
   bind('t-port', () => { const on = view !== PORT; view = on ? PORT : HOME;
     if (on) { cube.quaternion.setFromEuler(new THREE.Euler(0, 0.35, 0)); spin = false; spinBtn.setAttribute('aria-pressed', 'false'); }
     return on; });
