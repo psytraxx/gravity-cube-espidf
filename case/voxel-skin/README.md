@@ -70,12 +70,39 @@ Each profile folder holds:
 | `box.stl` | 1 | Back, top, bottom, left and right faces in one part, open at the front; in cube coordinates |
 | `lid.stl` | 1 | Front face, with the USB-C cut-out and switch slot (the bottom face holds the other half) |
 | `fit_test.stl` | optional | Pocket lip and clamp ring of one face; order it first to check that a real panel seats in its pocket |
+| `stand.stl` | optional | Triangular stand that holds the cube on one corner (see [Stand](#stand)); prints foot down |
 | `part_*.stl` | – | USB-C socket and switch reference models, in cube coordinates (not printed) |
 | `profile.json` | – | Dimensions the viewer reads |
 
 `generate.py` builds every file, `check_fit.py` runs the fit and wall checks, and `viewer.html` shows either profile.
 
 **Material:** translucent or clear resin (SLA) for both parts. Sand or bead-blast the outside for an even frosted glow. Supports go on the baffle edges and clamp rings, which face the inside of the cube; on the box they stand inside it. Every cell is open to the inside and the box is open at the front, so no resin is trapped. The box needs a printer or print service that takes a part of the full cube size.
+
+## Stand
+
+`stand.stl` holds the cube on its bottom back right corner, with the diagonal through the cube upright. A level cut through a cube corner is an equilateral triangle; the stand is that triangle, grown outwards, with each side square under one of the three bottom faces. The sides lean out at 45°, so the stand is widest at the bottom; the last 1.5 mm above the table stands upright, so the rim meets the table square instead of in a knife edge.
+
+```mermaid
+flowchart TB
+    cube["Cube corner<br/>0.3 mm clear of the socket"] --> socket["Socket: three 1.4 mm plates<br/>under the bottom faces"]
+    socket --> webs["Three 1.3 mm webs<br/>under the cube's bottom edges"]
+    socket --> deck["Deck 1.4 mm"]
+    deck --> walls["Walls 1.4 mm, 45°<br/>baffles at the pixel pitch"]
+    webs --> table["Table"]
+    walls --> table
+```
+
+It is built like the cube: a folded plate of constant thickness (deck, walls and socket plates all 1.4 mm), open underneath, with the cube's 4 mm rounded edges, in the same translucent resin. Baffles 1.3 mm thick stand on the inside of each wall at the pitch of the cube's pixels on its skin, so the walls show the same grid of square cells. Three webs run from the socket to the corners of the stand, under the cube's three bottom edges, and carry the socket straight down to the table.
+
+| | 65x65 | 80x80 |
+|---|---|---|
+| Height | 15.5 mm | 18.0 mm |
+| Across the top (inradius) | 14.6 mm | 17.0 mm |
+| Across the bottom (inradius) | 28.6 mm | 33.5 mm |
+| Cube's lowest point above the table | 4 mm | 4 mm |
+| Resin | 11.5 cm³ | 15.6 cm³ |
+
+With the bottom back right corner down, the lid and the USB-C / switch edge stay free and the port edge sits at mid-height, so the cable leaves sideways. The viewer's **Stand** button sets the cube on it. `check_fit.py` checks that the stand clears the cube, the USB-C socket and the switch, that the cube seats in the socket, and the stand's walls.
 
 ## Bought parts
 

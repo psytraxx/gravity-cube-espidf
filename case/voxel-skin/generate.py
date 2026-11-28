@@ -561,19 +561,22 @@ def box_and_lid(cut=None):
 # A low triangular plinth that holds the cube on one corner, body diagonal upright.
 # A level cut through a cube corner is an equilateral triangle; the plinth is that
 # triangle, grown outwards, with each side square under one of the three bottom
-# faces. Like the cube it is a folded plate of constant thickness (deck, walls and
+# faces. The sides lean out at 45 degrees, so the plinth is widest on the table. Like the cube it is a folded plate of constant thickness (deck, walls and
 # the three socket plates), open underneath, with the cube's rounded edges, printed
 # in the same translucent resin. Baffles on the inside of each wall, at the pitch of
-# the cube's pixels on its skin, give the walls the same grid of square cells.
+# the cube's pixels on its skin, give the walls the same grid of square cells. Three
+# webs under the cube's three bottom edges carry the socket straight down to the table.
 # The bottom back right corner goes down: the lid and the USB-C / switch edge stay
 # free, and the port edge sits at mid-height, so the cable leaves sideways.
 STAND_CORNER = (1, -1, -1)  # cube corner that rests in the socket (cube coordinates)
 STAND_CLEAR = 0.3  # gap between cube and socket
 STAND_T = SKIN  # wall thickness, as the cube's skin
 STAND_H = 0.18 * 2 * OUTER  # plinth height
-STAND_IN_R = 0.26 * 2 * OUTER  # plinth inradius (centre to the middle of a side)
+STAND_IN_R = 0.17 * 2 * OUTER  # plinth inradius at the top (centre to the middle of a side)
+STAND_SLOPE = 1.0  # the sides lean out by this much per mm down: 45 degrees
 STAND_LIFT = 4.0  # height of the cube's lowest point above the table
 STAND_RIB_D = 5.0  # how far the wall baffles reach in from the walls
+STAND_FOOT = 1.5  # the walls stand upright for this height above the table: no knife edge at the rim
 
 
 def stand_frame():
@@ -603,35 +606,53 @@ def _side_normals():
     return out
 
 
-def _plinth(in_r, z0, z1, r):
-    """Equilateral triangular prism, inradius in_r, from z0 to z1, every edge rounded to r
-    except along the bottom, which stays flat."""
+def _plinth(in_r, z0, z1, r, z_foot):
+    """Equilateral triangular frustum: inradius in_r at the top (z1), its sides leaning out by
+    STAND_SLOPE per mm down to z_foot and upright below it, every edge rounded to r except
+    along the bottom (z0), which stays flat."""
     pts = []
+    k = math.sqrt(1 + STAND_SLOPE ** 2)  # a sphere touching a sloped side sits r * k in from it
     for n in _side_normals():
-        v = -n * 2 * (in_r - r)  # vertices sit opposite the sides
-        for z in (z0, z1 - r):
+        for z, z_side in ((z0, z_foot), (z_foot, z_foot), (z1 - r, z1 - r)):
+            rho = in_r + STAND_SLOPE * (z1 - z_side) - r * k  # sphere centre: centre of the plinth to the side
+            v = -n * 2 * rho  # vertices sit opposite the sides
             pts.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
-    return Manifold.batch_hull(pts) ^ box(-200, 200, -200, 200, z0, z1)
+    return Manifold.batch_hull(pts) ^ box(-300, 300, -300, 300, z0, z1)
+
+
+def _wall_in(z):
+    """Centre to the inside of a stand wall at height z."""
+    return STAND_IN_R + STAND_SLOPE * (STAND_H - max(z, STAND_FOOT)) - STAND_T * math.sqrt(1 + STAND_SLOPE ** 2)
 
 
 def stand():
     """The stand, in stand coordinates (table at z = 0)."""
     socket = _to_stand(rounded_cube(-STAND_CLEAR))
     t = STAND_T
-    outer = _plinth(STAND_IN_R, 0.0, STAND_H, EDGE_R)
-    cavity = _plinth(STAND_IN_R - t, -1.0, STAND_H - t, EDGE_R - t) - _to_stand(rounded_cube(-STAND_CLEAR - t))
-    # wall baffles: square to each wall, centred on it, at the cube's pixel pitch on the skin
+    outer = _plinth(STAND_IN_R, 0.0, STAND_H, EDGE_R, STAND_FOOT)
+    # the hollow inside: every wall and the deck stay t thick, measured square to them
+    cavity = _plinth(_wall_in(STAND_H - t), -1.0, STAND_H - t, EDGE_R - t, STAND_FOOT) - \
+        _to_stand(rounded_cube(-STAND_CLEAR - t))
+    # wall baffles: square to each wall, centred on it, at the cube's pixel pitch on the skin,
+    # reaching STAND_RIB_D in from the wall all the way down
     pitch = 2 * W_SKIN / GRID_N
     ribs = []
     for n in _side_normals():
         along = np.array([-n[1], n[0], 0.0])
-        half = math.sqrt(3) * (STAND_IN_R - EDGE_R)  # half the straight part of a side
-        k = int(half // pitch)
-        for i in range(-k, k + 1):
-            c = n * (STAND_IN_R - t - STAND_RIB_D / 2) + along * (i * pitch)
-            rib = box(-STAND_RIB_D / 2 - 0.5, STAND_RIB_D / 2 + 0.5, -BAFFLE / 2, BAFFLE / 2, -3.0, STAND_H + 1)
-            ang = math.degrees(math.atan2(n[1], n[0]))
-            ribs.append(rib.rotate([0, 0, ang]).translate([c[0], c[1], 0]))
+        half = math.sqrt(3) * (STAND_IN_R + STAND_SLOPE * STAND_H - EDGE_R)  # half a side at the bottom
+        ang = math.degrees(math.atan2(n[1], n[0]))
+        for i in range(-int(half // pitch), int(half // pitch) + 1):
+            ends = [box(_wall_in(z) - STAND_RIB_D, _wall_in(z) + 1.0, -BAFFLE / 2, BAFFLE / 2, z, z + 0.01)
+                    for z in (-3.0, STAND_H + 1.0)]
+            rib = Manifold.batch_hull(ends).rotate([0, 0, ang])
+            off = along * (i * pitch)
+            ribs.append(rib.translate([off[0], off[1], 0]))
+    # three supports: webs from the socket straight down to the table, running out to the three
+    # corners of the plinth, under the cube's three bottom edges
+    reach = 2 * (STAND_IN_R + STAND_SLOPE * STAND_H) + 5.0
+    for n in _side_normals():
+        ang = math.degrees(math.atan2(-n[1], -n[0]))  # towards the corner opposite this side
+        ribs.append(box(-1.0, reach, -BAFFLE / 2, BAFFLE / 2, -3.0, STAND_H + 1.0).rotate([0, 0, ang]))
     cavity = cavity - sum_all(ribs)
     return outer - cavity - socket
 
