@@ -223,6 +223,28 @@ for fname in ("box.stl", "lid.stl", "fit_test.stl"):
         check(f"{fname} thinnest outer and edge wall {wall:.2f} mm (>= {g.MIN_WALL})",
               g.MIN_WALL - wall if wall < g.MIN_WALL - 0.005 else 0.0)
 
+print("== stand")
+stand = g.stand()
+check("stand vs the cube on it (box and lid)", (stand ^ g._to_stand(parts)).volume())
+check("stand vs USB-C socket and switch", (stand ^ g._to_stand(usb)).volume() + (stand ^ g._to_stand(sw)).volume())
+seat = g._to_stand(g.rounded_cube(-(g.STAND_CLEAR + 0.05)))
+check("cube seats in the socket (must be > 0)", (stand ^ seat).volume(), want_zero=False)
+tm = trimesh.load(os.path.join(g.OUT_DIR, "stand.stl"))
+np.random.seed(0)
+pts, fi = trimesh.sample.sample_surface_even(tm, 40000)  # ray casting on this mesh needs ~0.1 GB per 1000
+nn = tm.face_normals[fi]
+o = pts - nn * 1e-3
+loc, ri, ti = tm.ray.intersects_location(o, -nn, multiple_hits=False)
+d = np.linalg.norm(loc - o[ri], axis=1)
+dot = (tm.face_normals[ti] * nn[ri]).sum(1)
+d = confirm(tm, o[ri], -nn[ri], d, dot)
+thinnest = float(d[dot < -0.7].min())
+check(f"stand.stl thinnest part {thinnest:.2f} mm (>= {g.MIN_PART})",
+      g.MIN_PART - thinnest if thinnest < g.MIN_PART - 0.005 else 0.0)
+wall = float(d[dot < -0.9].min())
+check(f"stand.stl thinnest wall, deck, socket plate or baffle {wall:.2f} mm (>= {g.MIN_WALL})",
+      g.MIN_WALL - wall if wall < g.MIN_WALL - 0.005 else 0.0)
+
 print("== wiring")
 # slot between the front and bottom panel corners along the port edge, panels centred
 gap = g.SQ2 * (g.Z_BACK - g.HY)

@@ -557,6 +557,115 @@ def box_and_lid(cut=None):
     return box_ - cut, lid
 
 
+# ---------------------------------------------------------------- stand
+# A low triangular plinth that holds the cube on one corner, body diagonal upright.
+# A level cut through a cube corner is an equilateral triangle; the plinth is that
+# triangle, grown outwards, with each side square under one of the three bottom
+# faces. The sides lean out at 45 degrees, so the plinth is widest on the table. Like the cube it is a folded plate of constant thickness (deck, walls and
+# the three socket plates), open underneath, with the cube's rounded edges, printed
+# in the same translucent resin. Baffles on the inside of each wall, at the pitch of
+# the cube's pixels on its skin, give the walls the same grid of square cells. Three
+# webs under the cube's three bottom edges carry the socket straight down to the table.
+# The bottom back right corner goes down: the lid and the USB-C / switch edge stay
+# free, and the port edge sits at mid-height, so the cable leaves sideways.
+STAND_CORNER = (1, -1, -1)  # cube corner that rests in the socket (cube coordinates)
+STAND_CLEAR = 0.3  # gap between cube and socket
+STAND_T = SKIN  # wall thickness, as the cube's skin
+STAND_H = 0.18 * 2 * OUTER  # plinth height
+STAND_IN_R = 0.17 * 2 * OUTER  # plinth inradius at the top (centre to the middle of a side)
+STAND_SLOPE = 1.0  # the sides lean out by this much per mm down: 45 degrees
+STAND_LIFT = 4.0  # height of the cube's lowest point above the table
+STAND_RIB_D = 5.0  # how far the wall baffles reach in from the walls
+STAND_FOOT = 1.5  # the walls stand upright for this height above the table: no knife edge at the rim
+
+
+def stand_frame():
+    """(3x3 rotation, offset) taking cube coordinates to stand coordinates: table at z = 0,
+    the socket corner straight down on the z axis."""
+    c = np.array(STAND_CORNER, float) / np.linalg.norm(STAND_CORNER)
+    m = _rotation_to(-c).T  # takes the corner direction to -z
+    lowest = (OUTER - EDGE_R) * math.sqrt(3) + EDGE_R  # centre to the rounded corner
+    return m, np.array([0.0, 0.0, STAND_LIFT + lowest])
+
+
+def _to_stand(m_):
+    rot, off = stand_frame()
+    return m_.transform(np.hstack([rot, off.reshape(3, 1)]))
+
+
+def _side_normals():
+    """Horizontal outward normals of the plinth sides: under the three bottom faces."""
+    rot, _ = stand_frame()
+    out = []
+    for a in range(3):
+        n = np.zeros(3)
+        n[a] = STAND_CORNER[a]
+        v = rot @ n
+        v[2] = 0
+        out.append(v / np.linalg.norm(v))
+    return out
+
+
+def _plinth(in_r, z0, z1, r, z_foot):
+    """Equilateral triangular frustum: inradius in_r at the top (z1), its sides leaning out by
+    STAND_SLOPE per mm down to z_foot and upright below it, every edge rounded to r except
+    along the bottom (z0), which stays flat."""
+    pts = []
+    k = math.sqrt(1 + STAND_SLOPE ** 2)  # a sphere touching a sloped side sits r * k in from it
+    for n in _side_normals():
+        for z, z_side in ((z0, z_foot), (z_foot, z_foot), (z1 - r, z1 - r)):
+            rho = in_r + STAND_SLOPE * (z1 - z_side) - r * k  # sphere centre: centre of the plinth to the side
+            v = -n * 2 * rho  # vertices sit opposite the sides
+            pts.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
+    return Manifold.batch_hull(pts) ^ box(-300, 300, -300, 300, z0, z1)
+
+
+def _wall_in(z):
+    """Centre to the inside of a stand wall at height z."""
+    return STAND_IN_R + STAND_SLOPE * (STAND_H - max(z, STAND_FOOT)) - STAND_T * math.sqrt(1 + STAND_SLOPE ** 2)
+
+
+def stand():
+    """The stand, in stand coordinates (table at z = 0)."""
+    socket = _to_stand(rounded_cube(-STAND_CLEAR))
+    t = STAND_T
+    outer = _plinth(STAND_IN_R, 0.0, STAND_H, EDGE_R, STAND_FOOT)
+    # the hollow inside: every wall and the deck stay t thick, measured square to them
+    cavity = _plinth(_wall_in(STAND_H - t), -1.0, STAND_H - t, EDGE_R - t, STAND_FOOT) - \
+        _to_stand(rounded_cube(-STAND_CLEAR - t))
+    # wall baffles: square to each wall, centred on it, at the cube's pixel pitch on the skin,
+    # reaching STAND_RIB_D in from the wall all the way down
+    pitch = 2 * W_SKIN / GRID_N
+    ribs = []
+    for n in _side_normals():
+        along = np.array([-n[1], n[0], 0.0])
+        half = math.sqrt(3) * (STAND_IN_R + STAND_SLOPE * STAND_H - EDGE_R)  # half a side at the bottom
+        ang = math.degrees(math.atan2(n[1], n[0]))
+        for i in range(-int(half // pitch), int(half // pitch) + 1):
+            ends = [box(_wall_in(z) - STAND_RIB_D, _wall_in(z) + 1.0, -BAFFLE / 2, BAFFLE / 2, z, z + 0.01)
+                    for z in (-3.0, STAND_H + 1.0)]
+            rib = Manifold.batch_hull(ends).rotate([0, 0, ang])
+            off = along * (i * pitch)
+            ribs.append(rib.translate([off[0], off[1], 0]))
+    # three supports: webs from the socket straight down to the table, running out to the three
+    # corners of the plinth, under the cube's three bottom edges
+    reach = 2 * (STAND_IN_R + STAND_SLOPE * STAND_H) + 5.0
+    for n in _side_normals():
+        ang = math.degrees(math.atan2(-n[1], -n[0]))  # towards the corner opposite this side
+        ribs.append(box(-1.0, reach, -BAFFLE / 2, BAFFLE / 2, -3.0, STAND_H + 1.0).rotate([0, 0, ang]))
+    cavity = cavity - sum_all(ribs)
+    return outer - cavity - socket
+
+
+def stand_to_cube():
+    """4x4 matrix (row-major) taking stand coordinates to cube coordinates, for the viewer."""
+    rot, off = stand_frame()
+    m = np.eye(4)
+    m[:3, :3] = rot.T
+    m[:3, 3] = -rot.T @ off
+    return m
+
+
 def unplace(m, rot):
     return m.rotate([-a for a in rot])
 
@@ -570,7 +679,8 @@ def main():
     out = OUT_DIR
     os.makedirs(out, exist_ok=True)
     box_, lid = box_and_lid()
-    parts = {"box.stl": box_, "lid.stl": unplace(lid, FACES[LID]), "fit_test.stl": fit_test()}
+    parts = {"box.stl": box_, "lid.stl": unplace(lid, FACES[LID]), "fit_test.stl": fit_test(),
+             "stand.stl": stand()}
     vols = {}
     for fname, m in parts.items():
         t = to_trimesh(m)
@@ -589,6 +699,8 @@ def main():
     info = profile_info()
     info["box_cm3"] = round(vols["box.stl"], 1)
     info["lid_cm3"] = round(vols["lid.stl"], 1)
+    info["stand_cm3"] = round(vols["stand.stl"], 1)
+    info["stand_to_cube"] = [round(float(v), 6) for v in stand_to_cube().ravel()]
     with open(os.path.join(out, "profile.json"), "w") as f:
         json.dump(info, f, indent=1)
         f.write("\n")
