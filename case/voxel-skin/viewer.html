@@ -304,10 +304,10 @@ code { font-family: var(--font-mono); font-size: 13px; }
   bind('t-clear', () => { const clear = boxMesh && boxMesh.material !== shellMat;
     if (boxMesh) boxMesh.material = clear ? shellMat : shellSolid;
     faceGroups.forEach(g => g.userData.shell && (g.userData.shell.material = clear ? shellMat : shellSolid));
+    if (standMesh) standMesh.material = clear ? shellMat : shellSolid;
     clearShell = clear; glowMeshes.forEach(m => m.visible = clear); skinMeshes.forEach(m => m.visible = !clear); return clear; });
   const spinBtn = bind('t-spin', () => (spin = !spin)); spinBtn.setAttribute('aria-pressed', String(spin));
   // stand: the cube sits on its bottom back right corner; the stand is placed in cube coordinates
-  const standMat = new THREE.MeshStandardMaterial({ color: 0xcfd8e0, roughness: 0.35 });
   let standMesh = null, onStand = false;
   const HOME_Q = cube.quaternion.clone();
   function standQuaternion() {
@@ -320,7 +320,8 @@ code { font-family: var(--font-mono); font-size: 13px; }
     onStand = !onStand;
     if (onStand && !standMesh) {
       load('stand.stl').then(geo => {
-        standMesh = new THREE.Mesh(geo, standMat); standMesh.matrixAutoUpdate = false;
+        // same translucent resin as the cube, following the Translucent toggle
+        standMesh = new THREE.Mesh(geo, clearShell ? shellMat : shellSolid); standMesh.renderOrder = 1; standMesh.matrixAutoUpdate = false;
         standMesh.matrix.set(...CFG.stand_to_cube); standMesh.visible = onStand; cube.add(standMesh);
       });
     }
@@ -343,8 +344,10 @@ code { font-family: var(--font-mono); font-size: 13px; }
     if (!view) { requestAnimationFrame(frame); return; }
     // explode lifts the lid off the box; its panel and the USB-C socket and switch go with it
     if (faceGroups[0]) faceGroups[0].position.set(0, 0, explode * 70 * SC);
-    camera.position.lerp(view.pos.clone().multiplyScalar(view === HOME ? 1 + explode * 0.6 : 1), 0.12);
-    camera.lookAt(view.at);
+    // on the stand the scene is about 1.7 cube edges tall: step back and aim a little lower
+    const standView = onStand && view === HOME;
+    camera.position.lerp(view.pos.clone().multiplyScalar(view === HOME ? 1 + explode * 0.6 + (standView ? 0.35 : 0) : 1), 0.12);
+    camera.lookAt(standView ? new THREE.Vector3(0, -22 * SC, 0) : view.at);
     if (pixels.length && lensMeshes.length === faceGroups.length) updateLeds(t);
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
