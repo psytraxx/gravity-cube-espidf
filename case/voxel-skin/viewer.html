@@ -56,13 +56,13 @@ code { font-family: var(--font-mono); font-size: 13px; }
   <header>
     <h1>Voxel Skin <span id="h-profile"></span></h1>
     <nav class="profiles" aria-label="Panel size"><a href="?p=65x65" id="p-65x65">65 × 66 mm panels</a><a href="?p=80x80" id="p-80x80">80 × 80 mm panels</a></nav>
-    <p class="lede">This shows the actual STL files: a translucent resin cube whose six faces each hold <span id="l-panel"></span>. Every face is a folded plate: the skin, the rounded edges and the edge walls are one continuous <span id="l-skin"></span> mm wall that carries the load, and thin baffles inside it fan the light out so the pixels cover <span id="l-lit"></span> mm of each <span id="l-cube"></span> mm face. Five faces print as one open box and the front face is the lid. Drag to turn the cube and use the slider to lift the lid off (in real life it swings open about the bottom edge). The clear USB-C socket and green slide switch sit on a flat pad cut into the rounded bottom front edge.</p>
+    <p class="lede">This shows the actual STL files: six mitred face shells in translucent resin, each holding <span id="l-panel"></span>. Every shell is a folded plate: the skin, the rounded edges and the mitre walls are one continuous <span id="l-skin"></span> mm wall that carries the load, and thin baffles inside it fan the light out so the pixels cover <span id="l-lit"></span> mm of each <span id="l-cube"></span> mm face. Drag to turn the cube and use the slider to pull the shells apart. The clear USB-C socket and green slide switch sit on a flat pad cut into the rounded bottom front edge.</p>
   </header>
 
   <div class="stage" id="stage">
     <div id="loading">Loading STL files…</div>
     <div class="controls">
-      <div class="group"><label for="explode">Open</label><input type="range" id="explode" min="0" max="1" step="0.01" value="0"></div>
+      <div class="group"><label for="explode">Explode</label><input type="range" id="explode" min="0" max="1" step="0.01" value="0"></div>
       <div class="group">
         <button class="tog" id="t-plasma" aria-pressed="false">Plasma</button>
         <button class="tog" id="t-leds" aria-pressed="true">LEDs</button>
@@ -82,8 +82,9 @@ code { font-family: var(--font-mono); font-size: 13px; }
       <h2>Order these files</h2>
       <p style="margin:0;color:var(--muted)">Click a file name to download it. The source is <a href="https://github.com/psytraxx/gravity-cube-espidf/tree/main/case/voxel-skin">case/voxel-skin</a> on GitHub: <code>generate.py</code> builds every STL and <code>check_fit.py</code> checks fit and wall thickness.</p>
       <table>
-        <tr><td><a data-stl="box.stl" download>box.stl</a></td><td>× 1. Back, top, bottom, left and right faces in one part, open at the front.</td></tr>
-        <tr><td><a data-stl="lid.stl" download>lid.stl</a></td><td>× 1. The front face; holds the USB-C cut-out and switch slot with the bottom face.</td></tr>
+        <tr><td><a data-stl="shell.stl" download>shell.stl</a></td><td>× 4. The plain face (top, back, left, right).</td></tr>
+        <tr><td><a data-stl="shell_port_front.stl" download>shell_port_front.stl</a></td><td>× 1. Holds the USB-C cut-out and switch slot.</td></tr>
+        <tr><td><a data-stl="shell_port_bottom.stl" download>shell_port_bottom.stl</a></td><td>× 1. Has the matching relief for the port pockets.</td></tr>
         <tr><td><a data-stl="stand.stl" download>stand.stl</a></td><td>Optional. A chalice-shaped stand that holds the cube on one corner; prints foot down.</td></tr>
         <tr><td><a data-stl="fit_test.stl" download>fit_test.stl</a></td><td>Optional, order first. A cheap slice of one face (pocket lip and clamp ring) to check that a real panel seats in its pocket.</td></tr>
         <tr><td>Material</td><td>Translucent or clear resin for every part. Sand or bead-blast the outside for an even frosted glow.</td></tr>
@@ -102,9 +103,8 @@ code { font-family: var(--font-mono); font-size: 13px; }
       <h2>Assembly</h2>
       <ol>
         <li id="a-panel"></li>
-        <li>Fit the switch from inside: plate against the inside of the wall on the bottom face, lever through the slot, glued to the box. Wire the panels, ESP32, battery and switch inside the box.</li>
-        <li>Press the front panel into the lid. Close the lid by swinging it shut: rest its bottom edge on the box's bottom front edge, then swing the top down until all four mitres sit (pushed straight on, it would hit the switch plate). The mitres centre the lid; the dowel holes stay empty.</li>
-        <li>Push the USB-C socket into the port pad from outside; its pocket is split between box and lid. Glue the lid along its mitres, or hold it with a few dots of hot glue or tape. To open the cube, take the USB-C socket out and swing the lid open about the bottom edge.</li>
+        <li>Glue the front and bottom port shells together along their mitre. Fit the switch from inside (plate against the inside of the wall, lever through the slot) and glue it; push the USB-C socket into the port pad from outside. Both pockets are split between the two shells.</li>
+        <li>Wire the panels, ESP32 and battery, then glue the other four shells on one by one along their mitres. Each goes on straight along its own face.</li>
       </ol>
     </section>
   </div>
@@ -131,12 +131,12 @@ code { font-family: var(--font-mono); font-size: 13px; }
     return out;
   }
   const FACES = [ // name, rotation (deg, single axis), file
-    ['front', [0, 0, 0], 'lid.stl'],
-    ['back', [180, 0, 0], null],
-    ['top', [-90, 0, 0], null],
-    ['bottom', [90, 0, 0], null],
-    ['right', [0, 90, 0], null],
-    ['left', [0, -90, 0], null],
+    ['front', [0, 0, 0], 'shell_port_front.stl'],
+    ['back', [180, 0, 0], 'shell.stl'],
+    ['top', [-90, 0, 0], 'shell.stl'],
+    ['bottom', [90, 0, 0], 'shell_port_bottom.stl'],
+    ['right', [0, 90, 0], 'shell.stl'],
+    ['left', [0, -90, 0], 'shell.stl'],
   ];
   const stage = document.getElementById('stage');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -197,24 +197,21 @@ code { font-family: var(--font-mono); font-size: 13px; }
     set('h-profile', flex ? '80×80' : '65×65'); document.title = 'Voxel Skin ' + (flex ? '80×80' : '65×65');
     document.getElementById('p-' + P).setAttribute('aria-current', 'page');
     set('l-panel', flex ? 'one flexible 80 × 80 mm WS2812 8×8 panel glued to a 1 mm backing sheet' : 'one 65 × 66 mm WS2812 8×8 panel');
-    set('l-skin', f1(SKIN)); set('l-lit', lit); set('l-cube', cubeMm); set('hud-cube', cubeMm + ' mm cube · box + lid');
+    set('l-skin', f1(SKIN)); set('l-lit', lit); set('l-cube', cubeMm); set('hud-cube', cubeMm + ' mm cube · 6 shells');
     set('b-panel', panel); document.getElementById('b-sheet-row').hidden = !flex;
-    set('a-panel', (flex ? 'Glue each flexible panel flat onto its backing sheet. ' : '') + 'Fit the back panel first, straight through the open front, LEDs towards the back face. Then fit each side panel: hold it parallel to its face, LEDs towards that face, about 3.3 mm short of its pocket, slide it in through the opening until it is level with the pocket and push it out into place. A few dots of glue on the clamp rings hold the panels.');
+    set('a-panel', (flex ? 'Glue each flexible panel flat onto its backing sheet, then press it' : 'Press each panel') + ' into the pocket of its shell, LEDs towards the baffles. A few dots of glue on the clamp ring hold it.');
     document.querySelectorAll('a[data-stl]').forEach(a => a.href = P + '/' + a.dataset.stl);
     const dims = [[cubeMm + ' mm', 'Outer cube edge'], [lit + ' mm', 'Lit width per face: the cells fan out from the LEDs to the mitre walls'],
       [f1(SKIN) + ' mm', 'Skin, rounded edges and edge walls: one folded structural wall'], [f1(CFG.baffle) + ' mm', 'Light baffles, measured square to their faces'],
-      [f1(CFG.z_skin - CFG.z_pcb - 1.6) + ' mm', 'From the top of the LEDs to the skin'], ['≈ ' + f1(CFG.box_cm3 + CFG.lid_cm3) + ' cm³', 'Resin: box ' + f1(CFG.box_cm3) + ' + lid ' + f1(CFG.lid_cm3) + ' cm³']];
+      [f1(CFG.z_skin - CFG.z_pcb - 1.6) + ' mm', 'From the top of the LEDs to the skin'], ['≈ ' + f1(CFG.shell_cm3) + ' cm³', 'Resin per shell (' + f1(CFG.cube_cm3) + ' cm³ for the cube)']];
     document.getElementById('dims').innerHTML = dims.map(([n, l]) => `<div class="dim"><span class="n">${n}</span><span class="l">${l}</span></div>`).join('');
   }
 
-  let boxMesh;
   async function build() {
     await setup();
-    // the other five faces are one printed part, exported in cube coordinates
-    boxMesh = new THREE.Mesh(await load('box.stl'), shellMat); boxMesh.renderOrder = 2; cube.add(boxMesh);
     for (const [name, rot, file] of FACES) {
       const g = new THREE.Group(); g.rotation.set(deg(rot[0]), deg(rot[1]), deg(rot[2]));
-      if (file) { const shell = new THREE.Mesh(await load(file), shellMat); shell.renderOrder = 2; g.add(shell); g.userData.shell = shell; }
+      const shell = new THREE.Mesh(await load(file), shellMat); shell.renderOrder = 2; g.add(shell); g.userData.shell = shell;
       const pcb = new THREE.Mesh(new THREE.BoxGeometry(PCB_X, PCB_Y, T), pcbMat); pcb.position.z = Z_BACK + T / 2; g.add(pcb);
       const lens = new THREE.InstancedMesh(lensGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), N * N);
       const glow = new THREE.InstancedMesh(glowGeo, new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), N * N);
@@ -238,7 +235,7 @@ code { font-family: var(--font-mono); font-size: 13px; }
       if (name === 'front') {
         const [u, m, lb, lr, s] = await Promise.all(['part_usb_c_socket.stl', 'part_usb_c_metal.stl', 'part_usb_c_lead_black.stl',
           'part_usb_c_lead_red.stl', 'part_slide_switch_ss12f15.stl'].map(load));
-        // parts are exported in cube coordinates; the lid (front face) has no rotation
+        // parts are exported in cube coordinates; the front shell has no rotation
         const housing = new THREE.Mesh(u, usbMat); housing.renderOrder = 4;
         g.add(housing, new THREE.Mesh(m, metalMat), new THREE.Mesh(lb, blackMat), new THREE.Mesh(lr, redMat), new THREE.Mesh(s, swMat));
       }
@@ -301,9 +298,8 @@ code { font-family: var(--font-mono); font-size: 13px; }
   const bind = (id, fn) => { const b = document.getElementById(id); b.addEventListener('click', () => { const v = fn(); b.setAttribute('aria-pressed', String(v)); }); return b; };
   bind('t-plasma', () => (plasma = !plasma));
   bind('t-leds', () => (ledsOn = !ledsOn));
-  bind('t-clear', () => { const clear = boxMesh && boxMesh.material !== shellMat;
-    if (boxMesh) boxMesh.material = clear ? shellMat : shellSolid;
-    faceGroups.forEach(g => g.userData.shell && (g.userData.shell.material = clear ? shellMat : shellSolid));
+  bind('t-clear', () => { const clear = faceGroups[0] && faceGroups[0].userData.shell.material !== shellMat;
+    faceGroups.forEach(g => g.userData.shell.material = clear ? shellMat : shellSolid);
     if (standMesh) standMesh.material = clear ? shellMat : shellSolid;
     clearShell = clear; glowMeshes.forEach(m => m.visible = clear); skinMeshes.forEach(m => m.visible = !clear); return clear; });
   const spinBtn = bind('t-spin', () => (spin = !spin)); spinBtn.setAttribute('aria-pressed', String(spin));
@@ -342,8 +338,7 @@ code { font-family: var(--font-mono); font-size: 13px; }
     const t = (now - t0) / 1000;
     if (spin && !dragging && now - last > 2500) cube.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.004));
     if (!view) { requestAnimationFrame(frame); return; }
-    // explode lifts the lid off the box; its panel and the USB-C socket and switch go with it
-    if (faceGroups[0]) faceGroups[0].position.set(0, 0, explode * 70 * SC);
+    faceGroups.forEach(g => g.position.copy(g.userData.normal).multiplyScalar(explode * 45 * SC));
     // on the stand the scene is about 1.7 cube edges tall: step back and aim a little lower
     const standView = onStand && view === HOME;
     camera.position.lerp(view.pos.clone().multiplyScalar(view === HOME ? 1 + explode * 0.6 + (standView ? 0.35 : 0) : 1), 0.12);

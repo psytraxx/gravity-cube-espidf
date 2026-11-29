@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """Voxel Skin enclosure for the Gravity Cube.
 
-A translucent resin cube whose six faces each hold one WS2812 8x8 panel. Five
-faces print as one open box (box.stl) and the front face is the lid (lid.stl).
-Every face is a folded plate of constant thickness: the outer skin, the
-rounded edges and the edge walls are one continuous 1.4 mm wall, and that wall
-carries the load. Inside the box, two faces share each edge wall; the lid and
-the box meet in 1.4 mm mitre walls that lie face to face. 1.3 mm baffles split
-the light into 8x8 funnel cells; the outermost cells run right out to the edge
-walls, so there is no solid material along the edges.
+A translucent resin cube printed as six mitred face shells, each holding one
+WS2812 8x8 panel. Every shell is a folded plate of constant thickness: the outer
+skin, the rounded edges and the 45 degree mitre walls are one continuous 1.4 mm
+wall, and that wall carries the load. Glued together, the six shells form a
+closed box whose mitre walls lie face to face. 1.3 mm baffles split the light
+into 8x8 funnel cells; the outermost cells run right out to the mitre walls, so
+there is no solid material along the edges.
 
 Two 8x8 panel profiles (VOXEL_PROFILE environment variable), same firmware:
   65x65  65 x 66 mm rigid panels, 8.125 mm pitch -> 65x65/  (default)
   80x80  80 x 80 mm flexible panels on a 1 mm backing sheet, 10 mm pitch -> 80x80/
 
-Coordinates: mm, cube centred on the origin. A face is modelled with its
+Coordinates: mm, cube centred on the origin. A shell is modelled with its
 face normal along +Z; the front (skin) face is at z = OUTER.
 
     pip install manifold3d trimesh numpy rtree
@@ -72,7 +71,7 @@ MIN_PART = 0.8  # every other feature must be at least this
 # sqrt(2) * PANEL_GAP = 1.7 mm wide.
 PANEL_GAP = 1.2
 RELIEF = 1.3  # baffles stop this far above the PCB (clears the capacitors)
-GRID_DEPTH = 5.8  # PCB front to the back of the skin
+GRID_DEPTH = 7.6  # PCB front to the back of the skin: 6.0 mm from the LED tops, so the pixels spread
 CLAMP_RING = 0.6  # ring that rests on the panel margin
 LIP_MIN = 0.85  # the pocket lip is cut off where it would be thinner than this
 
@@ -80,7 +79,7 @@ Z_BACK = HMAX + PANEL_GAP  # back of the panel stack
 Z_PCB = Z_BACK + PCB_T  # front of the panel (LED side)
 Z_GRID = Z_PCB + RELIEF  # bottom of the baffles
 Z_SKIN = Z_PCB + GRID_DEPTH  # back of the skin
-OUTER = Z_SKIN + SKIN  # front face: 43.0 / 50.0 -> 86 / 100 mm cube
+OUTER = Z_SKIN + SKIN  # front face: 44.8 / 51.8 -> 89.6 / 103.6 mm cube
 Z_LIP = max(Z_BACK, HMAX + FIT + LIP_MIN)  # back edge of each face (bottom of the pocket lip)
 MITRE_OFF = MITRE_T * SQ2  # inner face of the mitre wall: |x| = z - MITRE_OFF
 EDGE_R = 4.0  # radius of the twelve rounded edges; the corners are spherical
@@ -88,28 +87,14 @@ EDGE_R = 4.0  # radius of the twelve rounded edges; the corners are spherical
 # BEVEL_S deep (measured square to it, from the sharp edge) into the rounding, over |x| <= PAD_X.
 BEVEL_S = 2.5
 FACET_D = OUTER * SQ2 - BEVEL_S  # pad distance from the centre
-W_SKIN = Z_SKIN - MITRE_OFF  # half the lit width at the skin (39.6 / 46.6)
+W_SKIN = Z_SKIN - MITRE_OFF  # half the lit width at the skin (41.4 / 48.4)
 BIG = OUTER + 20
 
 # Along the port edge the outer row of cells in PORT_COLS is kept narrow so
 # the solid material around the USB-C socket and the switch stays clear of it.
 PORT_COLS = (1, 2, 3, 4, 5, 6) if PROFILE == "65x65" else (2, 3, 4, 5)  # the parts span ~37 mm
 PORT_BOTTOM = H - PITCH / 2 + 2.5 + 0.8  # outer side of those cells beside the LEDs (0.8 clear of the LED body)
-PORT_EDGE = OUTER - 10.0  # ... and at the skin (33 / 40)
-
-# ---------------------------------------------------------------- pins
-# 2 mm dowel holes across the mitres between box and lid, two per edge. Each hole
-# sits in a small boss at the root of the mitre wall, centred on a baffle and clear
-# of the panel and LEDs. The holes stay empty: the lid swings shut about the bottom
-# front edge (a straight push would hit the switch plate), and a dowel square to a
-# 45 degree mitre blocks that. The four mitres centre the lid.
-PIN_D = 2.1
-PIN_DEPTH = 3.0  # per side
-PIN_ALONG = (H - PITCH,)  # on the baffle between the outer two LED columns
-BOSS_WALL = 0.9
-BOSS_R = PIN_D / 2 + BOSS_WALL
-# pin axis meets the mitre at x = z = PIN_AT: as low as it can go with the boss clear of the panel corner
-PIN_AT = round((HMAX + FIT + Z_PCB) / 2 + (BOSS_R + 0.15) / SQ2, 1)
+PORT_EDGE = OUTER - 10.0  # ... and at the skin (34.8 / 41.8)
 
 # ---------------------------------------------------------------- USB-C + switch (cube coordinates; front = +Z, bottom = -Y)
 # A snap-in USB-C socket and an SS12F15 slide switch sit on a flat pad cut into the rounded bottom front edge
@@ -190,32 +175,6 @@ def rounded_cube(inset=0.0):
                                 for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)])
 
 
-# The four edges of a face, as quarter turns about its normal: 0 = +X, 1 = +Y, 2 = -X, 3 = -Y.
-ALL_EDGES = (0, 1, 2, 3)
-
-
-def _pin_axes(joints=ALL_EDGES):
-    """(along, quarter turn) for every dowel on the given edges of one face."""
-    return [(s * a, k) for a in PIN_ALONG for s in (-1, 1) for k in joints]
-
-
-def pin_holes(joints=ALL_EDGES):
-    holes = []
-    for along, k in _pin_axes(joints):
-        h = Manifold.cylinder(PIN_DEPTH * 2, PIN_D / 2, PIN_D / 2, SEG, True)
-        holes.append(h.rotate([0, -45, 0]).translate([PIN_AT, along, PIN_AT]).rotate([0, 0, 90 * k]))
-    return sum_all(holes)
-
-
-def pin_bosses(joints=ALL_EDGES):
-    """Solid around each dowel hole on this face's side of the mitre."""
-    out = []
-    for along, k in _pin_axes(joints):
-        b = Manifold.cylinder(PIN_DEPTH + BOSS_WALL + 0.5, BOSS_R, BOSS_R, SEG).translate([0, 0, -0.5])
-        out.append(b.rotate([0, -45, 0]).translate([PIN_AT, along, PIN_AT]).rotate([0, 0, 90 * k]))
-    return sum_all(out)
-
-
 # ---------------------------------------------------------------- light cells
 # Baffle centre lines: square to the face beside the LEDs (on the LED cell
 # boundaries), then fanning out to GRID_N equal cells across the lit width.
@@ -251,11 +210,9 @@ def _half(k):
     return HALF[k]
 
 
-def _edge(z, joint=True):
-    """Inner face of the mitre wall at height z. A joint between two parts has a full
-    MITRE_T wall on each side; where two faces are printed as one, each face takes half
-    and the edge is a single MITRE_T wall."""
-    return z - (MITRE_OFF if joint else MITRE_OFF / 2)
+def _edge(z):
+    """Inner face of the mitre wall at height z."""
+    return z - MITRE_OFF
 
 
 def _baffle(k, z):
@@ -282,22 +239,21 @@ def _bends(k):
     return (Z_KINK - DROP[k], Z_KINK + DROP[k]) if 0 < k < GRID_N else ()
 
 
-def _bounds(i, z, port, joint_lo=True, joint_hi=True):
+def _bounds(i, z, port):
     """(lo, hi) of cell column i at height z. port = -1 / +1 narrows the outer
-    cell on the -/+ side to PORT_BOTTOM beside the LEDs and PORT_EDGE at the skin.
-    joint_lo / joint_hi: whether the -/+ edge is a joint (see _edge)."""
+    cell on the -/+ side to PORT_BOTTOM beside the LEDs and PORT_EDGE at the skin."""
     def outer(sign):
         if port == sign:
             t = max(0.0, (z - Z_KINK) / RISE)
             return PORT_BOTTOM + t * (PORT_EDGE - PORT_BOTTOM)
-        return _edge(z, joint_hi if sign > 0 else joint_lo)
+        return _edge(z)
 
     lo = -outer(-1) if i == 0 else _baffle(i, z)[1]
     hi = outer(1) if i == GRID_N - 1 else _baffle(i + 1, z)[0]
     return lo, hi
 
 
-def _cell(i, j, port_side, joints=ALL_EDGES):
+def _cell(i, j, port_side):
     """One cell: hulls between the levels where its sides change slope."""
     py = port_side if i in PORT_COLS else 0
     bends = {Z_KINK} | {z for k in (i, i + 1, j, j + 1) for z in _bends(k)}
@@ -306,38 +262,32 @@ def _cell(i, j, port_side, joints=ALL_EDGES):
     for z0, z1 in zip(levels, levels[1:]):
         pts = []
         for z in (z0, z1):
-            x0, x1 = _bounds(i, z, 0, 2 in joints, 0 in joints)
-            y0, y1 = _bounds(j, z, py, 3 in joints, 1 in joints)
+            x0, x1 = _bounds(i, z, 0)
+            y0, y1 = _bounds(j, z, py)
             pts += [[x, y, z] for x in (x0, x1) for y in (y0, y1)]
         parts.append(Manifold.hull_points(np.array(pts)))
     return sum_all(parts)
 
 
-def light_cells(port_side=0, joints=ALL_EDGES):
+def light_cells(port_side=0):
     """The GRID_N x GRID_N cells of one face (as solids to subtract), kept BEVEL_T inside the rounded outside."""
     inner = rounded_cube(BEVEL_T)
-    return [_cell(i, j, port_side, joints) ^ inner for i in range(GRID_N) for j in range(GRID_N)]
+    return [_cell(i, j, port_side) ^ inner for i in range(GRID_N) for j in range(GRID_N)]
 
 
-def face_shell(port_side=0, pins=True, joints=ALL_EDGES):
-    """One face in its own frame. port_side = -1 / +1 narrows the outer cells along the
-    -Y / +Y edge in PORT_COLS, leaving solid material for the USB-C socket and switch.
-    joints: the edges that meet another part (full mitre wall and dowel holes); the other
-    edges are printed in one piece with the neighbouring face."""
-    return (frustum() ^ rounded_cube()) - face_cuts(port_side, pins, joints)
+def face_shell(port_side=0):
+    """One face shell in its own frame. port_side = -1 / +1 narrows the outer cells along the
+    -Y / +Y edge in PORT_COLS, leaving solid material for the USB-C socket and switch."""
+    return (frustum() ^ rounded_cube()) - face_cuts(port_side)
 
 
-def face_cuts(port_side=0, pins=True, joints=ALL_EDGES):
-    """Everything removed from a face, in its own frame: pocket, relief, cells, dowel holes."""
+def face_cuts(port_side=0):
+    """Everything removed from a face, in its own frame: pocket, relief and light cells."""
     ax, ay = HX + FIT, HY + FIT
     rx, ry = HX - CLAMP_RING, HY - CLAMP_RING
     cut = box(-ax, ax, -ay, ay, Z_LIP - 1, Z_PCB)  # panel pocket
     cut = cut + box(-rx, rx, -ry, ry, Z_PCB - 0.01, Z_GRID)  # relief over the LEDs and capacitors
-    cells = sum_all(light_cells(port_side, joints))
-    if pins and joints:
-        cells = cells - pin_bosses(joints)
-        cut = cut + pin_holes(joints)
-    return cut + cells
+    return cut + sum_all(light_cells(port_side))
 
 
 def bevel_place(m):
@@ -385,7 +335,9 @@ def port_cut():
     cut = cut + box(SW_X - SW_SLOT[0] / 2, SW_X + SW_SLOT[0] / 2,
                     -SW_SLOT[1] / 2, SW_SLOT[1] / 2, plate - 1, OUTER + 1)
     ww, wh = WIRE_SLOT
-    wires = ((USB_X, usb_back, ww), (SW_X, sw_back, max(ww, 2 * bw)))
+    # each wire channel is as wide as its pocket, so the pocket floor runs straight on into the
+    # corner cleared below it and leaves no thin ledge
+    wires = ((USB_X, usb_back, pw), (SW_X, sw_back, max(ww, 2 * bw)))
     for x, zb, w in wires:
         cut = cut + box(x - w / 2, x + w / 2, -wh / 2, wh / 2, zb - WIRE_LEN, zb + 0.01)
     cut = bevel_place(cut)
@@ -486,7 +438,7 @@ def fit_test():
     """
     # square outer sides at the lip, so the slice has no 45 degree knife edges
     a = HMAX + FIT + LIP_MIN
-    return face_shell(pins=False) ^ box(-a, a, -a, a, Z_LIP - 1, Z_GRID)
+    return face_shell() ^ box(-a, a, -a, a, Z_LIP - 1, Z_GRID)
 
 
 def profile_info():
@@ -498,63 +450,15 @@ def profile_info():
 
 
 FACES = {
-    "front": [0, 0, 0],  # +Z: the lid
+    "front": [0, 0, 0],  # +Z
     "back": [180, 0, 0],  # -Z
     "top": [-90, 0, 0],  # +Y
     "bottom": [90, 0, 0],  # -Y
     "right": [0, 90, 0],  # +X
     "left": [0, -90, 0],  # -X
 }
-LID = "front"
-
 # The port edge is the bottom front edge: -Y on the front face, +Y on the bottom face.
 PORT_FACES = {"front": -1, "bottom": 1}
-
-
-def _rot(rot):
-    """3x3 matrix of Manifold.rotate(rot) for the single-axis rotations in FACES."""
-    m = np.eye(3)
-    for axis, deg in enumerate(rot):
-        if deg:
-            c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-            r = np.eye(3)
-            a, b = [(1, 2), (2, 0), (0, 1)][axis]
-            r[a, a], r[a, b], r[b, a], r[b, b] = c, -s_, s_, c
-            m = r @ m
-    return m
-
-
-EDGE_DIRS = {0: (1, 0, 0), 1: (0, 1, 0), 2: (-1, 0, 0), 3: (0, -1, 0)}
-
-
-def joints_of(name):
-    """Edges of a face that meet another part: the lid has four, the box faces next to it
-    one each (towards the lid), the back none."""
-    if name == LID:
-        return ALL_EDGES
-    lid_n = _rot(FACES[LID]) @ np.array([0, 0, 1.0])
-    return tuple(k for k, d in EDGE_DIRS.items() if np.allclose(_rot(FACES[name]) @ np.array(d, float), lid_n))
-
-
-def placed_face(name):
-    """One face, with its port side and joints, in cube coordinates."""
-    return face_shell(PORT_FACES.get(name, 0), joints=joints_of(name)).rotate(FACES[name])
-
-
-def box_and_lid(cut=None):
-    """The five faces printed as one open box, and the lid, both in cube coordinates.
-
-    The box is cut from one solid (rounded cube minus the interior and the lid's
-    frustum), so the faces share their edges without seams."""
-    cut = port_cut() if cut is None else cut
-    lid_space = Manifold.hull_points(np.array([[sx * z, sy * z, z] for z in (Z_LIP - 0.01, OUTER + 1)
-                                               for sx in (-1, 1) for sy in (-1, 1)])).rotate(FACES[LID])
-    box_ = rounded_cube() - box(-Z_LIP, Z_LIP, -Z_LIP, Z_LIP, -Z_LIP, Z_LIP) - lid_space
-    for n in FACES:
-        if n != LID:
-            box_ = box_ - face_cuts(PORT_FACES.get(n, 0), joints=joints_of(n)).rotate(FACES[n])
-    lid = placed_face(LID) - cut
-    return box_ - cut, lid
 
 
 # ---------------------------------------------------------------- stand
@@ -569,10 +473,10 @@ def box_and_lid(cut=None):
 # The bottom back right corner goes down: the lid and the USB-C / switch edge stay
 # free, and the port edge sits at mid-height, so the cable leaves sideways.
 STAND_CORNER = (1, -1, -1)  # cube corner that rests in the socket (cube coordinates)
-STAND_CLEAR = 0.3  # gap between cube and socket
+STAND_CLEAR = 0.35  # gap between cube and socket
 STAND_T = SKIN  # wall thickness, as the cube's skin
 STAND_H = 0.18 * 2 * OUTER  # plinth height
-STAND_IN_R = 0.17 * 2 * OUTER  # plinth inradius at the top (centre to the middle of a side)
+STAND_IN_R = 0.175 * 2 * OUTER  # plinth inradius at the top (centre to the middle of a side)
 STAND_SLOPE = 1.0  # the sides lean out by this much per mm down: 45 degrees
 STAND_LIFT = 4.0  # height of the cube's lowest point above the table
 STAND_RIB_D = 5.0  # how far the wall baffles reach in from the walls
@@ -609,15 +513,24 @@ def _side_normals():
 def _plinth(in_r, z0, z1, r, z_foot):
     """Equilateral triangular frustum: inradius in_r at the top (z1), its sides leaning out by
     STAND_SLOPE per mm down to z_foot and upright below it, every edge rounded to r except
-    along the bottom (z0), which stays flat."""
-    pts = []
+    along the bottom (z0), which stays flat.
+
+    Built as a sloped frustum (its sides run on below z_foot) cut by an upright rounded prism
+    as wide as the frustum at z_foot: the two meet at an angle, so the mesh stays clean."""
     k = math.sqrt(1 + STAND_SLOPE ** 2)  # a sphere touching a sloped side sits r * k in from it
+
+    def rho(z_side):  # sphere centre for a side at height z_side: centre of the plinth to the side
+        return in_r + STAND_SLOPE * (z1 - z_side) - r * k
+
+    sloped, upright = [], []
     for n in _side_normals():
-        for z, z_side in ((z0, z_foot), (z_foot, z_foot), (z1 - r, z1 - r)):
-            rho = in_r + STAND_SLOPE * (z1 - z_side) - r * k  # sphere centre: centre of the plinth to the side
-            v = -n * 2 * rho  # vertices sit opposite the sides
-            pts.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
-    return Manifold.batch_hull(pts) ^ box(-300, 300, -300, 300, z0, z1)
+        for z in (z0 - 5.0, z1 - r):
+            v = -n * 2 * rho(z)  # vertices sit opposite the sides
+            sloped.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
+        v = -n * 2 * (rho(z_foot) + r * (k - 1))  # the upright band touches the sloped sides at z_foot
+        for z in (z0 - 5.0, z1 + 5.0):
+            upright.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
+    return Manifold.batch_hull(sloped) ^ Manifold.batch_hull(upright) ^ box(-300, 300, -300, 300, z0, z1)
 
 
 def _wall_in(z):
@@ -678,9 +591,10 @@ def to_trimesh(m):
 def main():
     out = OUT_DIR
     os.makedirs(out, exist_ok=True)
-    box_, lid = box_and_lid()
-    parts = {"box.stl": box_, "lid.stl": unplace(lid, FACES[LID]), "fit_test.stl": fit_test(),
-             "stand.stl": stand()}
+    cut = port_cut()
+    parts = {"shell.stl": face_shell(), "fit_test.stl": fit_test(), "stand.stl": stand()}
+    for name, side in PORT_FACES.items():  # the port shells, in their own frame
+        parts[f"shell_port_{name}.stl"] = unplace(face_shell(side).rotate(FACES[name]) - cut, FACES[name])
     vols = {}
     for fname, m in parts.items():
         t = to_trimesh(m)
@@ -695,10 +609,11 @@ def main():
     for fname, m in refs.items():
         to_trimesh(m).export(os.path.join(out, fname))
         print(f"{fname:24s} (reference only, placed in cube coordinates)")
-    print(f"cube {2 * OUTER:.1f} mm, resin {vols['box.stl'] + vols['lid.stl']:.1f} cm3")
+    resin = 4 * vols["shell.stl"] + vols["shell_port_front.stl"] + vols["shell_port_bottom.stl"]
+    print(f"cube {2 * OUTER:.1f} mm, resin {resin:.1f} cm3 for the six shells")
     info = profile_info()
-    info["box_cm3"] = round(vols["box.stl"], 1)
-    info["lid_cm3"] = round(vols["lid.stl"], 1)
+    info["shell_cm3"] = round(vols["shell.stl"], 1)
+    info["cube_cm3"] = round(resin, 1)
     info["stand_cm3"] = round(vols["stand.stl"], 1)
     info["stand_to_cube"] = [round(float(v), 6) for v in stand_to_cube().ravel()]
     with open(os.path.join(out, "profile.json"), "w") as f:

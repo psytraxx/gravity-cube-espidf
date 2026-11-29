@@ -1,15 +1,15 @@
 # Voxel Skin enclosure
 
-![Voxel Skin 65×65 in the 3D viewer, lid lifted off the box](preview.png)
+![Voxel Skin 65×65 in the 3D viewer](preview.png)
 
-A translucent resin cube whose six faces each hold one WS2812 8×8 panel. Five faces print as one open **box**; the front face is the **lid**. It comes in two sizes from the same generator:
+A translucent resin cube printed as six mitred face shells, each holding one WS2812 8×8 panel. It comes in two sizes from the same generator:
 
 | | `65x65/` | `80x80/` |
 |---|---|---|
 | Panel | rigid 65 × 66 mm, 8.125 mm pitch | flexible 80 × 80 mm, 10 mm pitch, on a 1 mm backing sheet |
-| Outer cube | **86.0 mm** | **100.0 mm** |
-| Resin | 127 cm³ (box 105.3 + lid 22.0) | 159 cm³ (box 131.4 + lid 27.4) |
-| Lit width per face | 79.2 mm | 93.2 mm |
+| Outer cube | **89.6 mm** | **103.6 mm** |
+| Resin | 161 cm³ (26.7 cm³ per shell) | 198 cm³ (33.0 cm³ per shell) |
+| Lit width per face | 82.8 mm | 96.8 mm |
 | Pocket clearance per side | 0.25 mm | 0.4 mm |
 
 View it in 3D: <https://psytraxx.github.io/gravity-cube-espidf/voxel-skin/viewer.html> (add `?p=80x80` for the larger cube).
@@ -18,44 +18,37 @@ View it in 3D: <https://psytraxx.github.io/gravity-cube-espidf/voxel-skin/viewer
 
 ```mermaid
 flowchart LR
-    subgraph box["box.stl: back, top, bottom, left, right"]
-        skin["Skin 1.4 mm<br/>diffuser + main wall"] --- bevel["Rounded edge, R 4 mm<br/>1.4 mm wall under it"]
-        bevel --- edge["Edge wall 1.4 mm<br/>shared by two faces"]
-        skin --- baffles["Baffles 1.3 mm<br/>8×8 funnel cells"]
-        edge --- ring["Clamp ring + pocket lip<br/>hold the panel"]
-    end
-    subgraph lid["lid.stl: front"]
-        lskin["Skin, rounded edges, baffles<br/>as on the box"] --- lmitre["Mitre walls 1.4 mm"]
-    end
-    edge --- bmitre["Mitre walls 1.4 mm<br/>round the opening"]
-    bmitre ---|"glued face to face<br/>lid swings shut"| lmitre
+    skin["Skin 1.4 mm<br/>diffuser + main wall"] --- bevel["Rounded edge, R 4 mm<br/>1.4 mm wall under it"]
+    bevel --- mitre["Mitre wall 1.4 mm<br/>glued face to face<br/>with the next shell"]
+    skin --- baffles["Baffles 1.3 mm<br/>8×8 funnel cells"]
+    mitre --- ring["Clamp ring + pocket lip<br/>hold the panel"]
 ```
 
-Every face is a folded plate of constant thickness. The outer skin, the rounded edges and the edge walls are one continuous **1.4 mm** wall, and this wall carries the load. All twelve edges are rounded to a 4 mm radius and the corners are spherical; under every rounding the light cells keep 1.4 mm away from the surface. The eight edges inside the box are a single 1.4 mm wall shared by the two faces, so the box is one stiff monolithic part. Along the four edges of the opening, the box and the lid each have a 1.4 mm mitre wall; they lie face to face over their whole width (about 10 mm) and form the only glue joint.
+Each shell is a folded plate of constant thickness. The outer skin, the rounded edges and the 45° mitre walls are one continuous **1.4 mm** wall, and this wall carries the load. All twelve edges of the cube are rounded to a 4 mm radius and the corners are spherical; under every rounding the light cells keep 1.4 mm away from the surface. Glued together, the six shells form a closed box: along every edge two mitre walls lie face to face over their whole width (about 13 mm), which gives a large glue joint and a 2.8 mm double wall at each edge.
 
-Inside the skin, **1.3 mm** baffles split the light into 8×8 funnel cells. Each baffle is a strip of constant thickness, bent just above the LEDs: square to the face beside them, then sloping out to its place on the skin. As on a bent strip, the face on the inside of the bend starts to slope a little lower than the other, so the baffle stays 1.3 mm thick through the bend; the bend is placed so that this stays above the LEDs. The outermost cells run out to the edge walls, which reflect their light, so the pixels reach almost to the rounded edges and no solid material runs along the edges.
+Inside the skin, **1.3 mm** baffles split the light into 8×8 funnel cells, **6.0 mm** deep from the top of the LEDs to the skin, so each LED spreads over its cell before it reaches the skin. Each baffle is a strip of constant thickness, bent just above the LEDs: square to the face beside them, then sloping out to its place on the skin. As on a bent strip, the face on the inside of the bend starts to slope a little lower than the other, so the baffle stays 1.3 mm thick through the bend; the bend is placed so that this stays above the LEDs. The outermost cells run out to the mitre walls, which reflect their light, so the pixels reach almost to the rounded edges and no solid material runs along the edges.
 
 The panel sits in a pocket with a short lip at its edge. A clamp ring rests on the panel margin, outside the LEDs and the capacitors; the baffles stop 1.3 mm above the panel. The panel backs sit 1.2 mm inside the neighbouring panel edges.
 
-The four 45° mitres centre the lid on the box. Each mitre also has two 2 mm dowel holes in small bosses at the root of the mitre wall, but they stay empty: the lid swings shut about the bottom front edge (see [Assembly](#assembly)), and a dowel square to a 45° mitre would block that.
+The shells have no dowels. A dowel square to a 45° mitre only works on a joint that closes along the dowel; every shell after the first pair meets two or more neighbours at once, at different angles. The mitres line the shells up instead: each shell sits in the 45° corners of its neighbours.
 
-The USB-C socket and the SS12F15 switch sit on a flat pad along the middle of the bottom front edge: a 45° flat cut 2.5 mm into the rounding (about 4.9 mm wide), split between the box and the lid. They point diagonally into the wedge between the front and bottom panels. Above them the outermost cells stop short of the edge (columns 1–6 on the 65 mm cube, 2–5 on the 80 mm cube), leaving solid resin for the pockets. The leads pass between the two panel corners into the cube; with centred panels that slot is 1.7 mm wide.
+The USB-C socket and the SS12F15 switch sit on a flat pad along the middle of the bottom front edge: a 45° flat cut 2.5 mm into the rounding (about 4.9 mm wide), split between the front and bottom shells. They point diagonally into the wedge between the front and bottom panels. Above them the outermost cells stop short of the edge (columns 1–6 on the 65 mm cube, 2–5 on the 80 mm cube), leaving solid resin for the pockets. The leads pass between the two panel corners into the cube; with centred panels that slot is 1.7 mm wide.
 
 ### Wall rules
 
 `check_fit.py` checks two rules on every printed STL:
 
-- every outer wall (surfaces on the outside of the cube or on a mitre) and every edge wall is at least **1.3 mm** thick, measured to the nearly parallel face behind it;
+- every outer wall (surfaces on the outside of the cube or on a mitre) and every mitre wall is at least **1.3 mm** thick, measured to the nearly parallel face behind it;
 - every feature is at least **0.8 mm** thick, counting wedges up to 45°.
 
-The thinnest outer or edge wall is 1.30 mm on the 65 mm cube and 1.37 mm on the 80 mm cube. The thinnest features are the 0.9 mm walls of the dowel bosses and the 0.85 mm pocket lip of the fit-test slice.
+The thinnest outer or mitre wall is 1.37 mm (beside the port pockets). The thinnest feature is 0.99 mm on the 65 mm cube and 0.88 mm on the 80 mm cube; the pocket lip of the fit-test slice is 0.85 mm.
 
 | Dimension | 65x65 | 80x80 |
 |---|---|---|
-| Skin, rounded edges, edge and mitre walls | 1.4 | 1.4 |
+| Skin, rounded edges and mitre walls | 1.4 | 1.4 |
 | Baffles | 1.3 | 1.3 |
 | LED to baffle (centred grid) | 0.91 | 1.85 |
-| Top of the LEDs to the skin | 4.2 | 4.2 |
+| Top of the LEDs to the skin | 6.0 | 6.0 |
 | Panel back to the neighbouring panel edge | 1.2 | 1.2 |
 | Clamp ring on the panel margin | 0.6 | 0.6 |
 | Edge radius | 4 | 4 |
@@ -67,8 +60,9 @@ Each profile folder holds:
 
 | File | Qty | Purpose |
 |---|---|---|
-| `box.stl` | 1 | Back, top, bottom, left and right faces in one part, open at the front; in cube coordinates |
-| `lid.stl` | 1 | Front face, with the USB-C cut-out and switch slot (the bottom face holds the other half) |
+| `shell.stl` | 4 | Plain face shell (top, back, left, right) |
+| `shell_port_front.stl` | 1 | Front shell with the USB-C cut-out and switch slot |
+| `shell_port_bottom.stl` | 1 | Bottom shell with the matching relief; that edge faces the front shell |
 | `fit_test.stl` | optional | Pocket lip and clamp ring of one face; order it first to check that a real panel seats in its pocket |
 | `stand.stl` | optional | Triangular stand that holds the cube on one corner (see [Stand](#stand)); prints foot down |
 | `part_*.stl` | – | USB-C socket and switch reference models, in cube coordinates (not printed) |
@@ -76,7 +70,7 @@ Each profile folder holds:
 
 `generate.py` builds every file, `check_fit.py` runs the fit and wall checks, and `viewer.html` shows either profile.
 
-**Material:** translucent or clear resin (SLA) for both parts. Sand or bead-blast the outside for an even frosted glow. Supports go on the baffle edges and clamp rings, which face the inside of the cube; on the box they stand inside it. Every cell is open to the inside and the box is open at the front, so no resin is trapped. The box needs a printer or print service that takes a part of the full cube size.
+**Material:** translucent or clear resin (SLA) for all six shells. Sand or bead-blast the outside for an even frosted glow. Print with the skin up; supports go on the baffle edges and the clamp ring, which face the panel. Every cell is open to the back, so no resin is trapped.
 
 ## Stand
 
@@ -84,7 +78,7 @@ Each profile folder holds:
 
 ```mermaid
 flowchart TB
-    cube["Cube corner<br/>0.3 mm clear of the socket"] --> socket["Socket: three 1.4 mm plates<br/>under the bottom faces"]
+    cube["Cube corner<br/>0.35 mm clear of the socket"] --> socket["Socket: three 1.4 mm plates<br/>under the bottom faces"]
     socket --> webs["Three 1.3 mm webs<br/>under the cube's bottom edges"]
     socket --> deck["Deck 1.4 mm"]
     deck --> walls["Walls 1.4 mm, 45°<br/>baffles at the pixel pitch"]
@@ -96,13 +90,13 @@ It is built like the cube: a folded plate of constant thickness (deck, walls and
 
 | | 65x65 | 80x80 |
 |---|---|---|
-| Height | 15.5 mm | 18.0 mm |
-| Across the top (inradius) | 14.6 mm | 17.0 mm |
-| Across the bottom (inradius) | 28.6 mm | 33.5 mm |
+| Height | 16.1 mm | 18.7 mm |
+| Across the top (inradius) | 15.7 mm | 18.1 mm |
+| Across the bottom (inradius) | 30.3 mm | 35.3 mm |
 | Cube's lowest point above the table | 4 mm | 4 mm |
-| Resin | 11.5 cm³ | 15.6 cm³ |
+| Resin | 13.5 cm³ | 18.0 cm³ |
 
-With the bottom back right corner down, the lid and the USB-C / switch edge stay free and the port edge sits at mid-height, so the cable leaves sideways. The viewer's **Stand** button sets the cube on it. `check_fit.py` checks that the stand clears the cube, the USB-C socket and the switch, that the cube seats in the socket, and the stand's walls.
+With the bottom back right corner down, the front face and the USB-C / switch edge stay free and the port edge sits at mid-height, so the cable leaves sideways. The viewer's **Stand** button sets the cube on it. `check_fit.py` checks that the stand clears the cube, the USB-C socket and the switch, that the cube seats in the socket, and the stand's walls.
 
 ## Bought parts
 
@@ -120,15 +114,12 @@ A flexible panel will not stay flat on its own: glue it to its backing sheet wit
 ## Assembly
 
 1. 80 × 80 mm panels only: glue each flexible panel flat onto its backing sheet.
-2. Fit the back panel first: pass it straight in through the open front, LEDs towards the back face, and press it into its pocket. A few dots of glue on the clamp ring hold it.
-3. Fit the four side panels one by one. Hold the panel parallel to its face, LEDs towards that face, about 3.3 mm short of its pocket (towards the middle of the cube), so the LEDs pass under the pocket lip at the opening. Slide it in through the opening until it is level with its pocket, then push it out into the pocket and glue it like the back panel. `check_fit.py` checks this path against the box and the panels already in place. On the 65 mm cube the 66 mm side of each panel runs along the long side of its pocket.
-4. Fit the switch from inside: lay its plate against the inside of the wall on the bottom face, lever through the slot, and glue it there. Half of the switch pocket is in the lid, but the switch is held by the box. Wire the panels, ESP32, battery and switch inside the box.
-5. Press the front panel into the lid and connect it.
-6. Close the lid by swinging it shut: rest its bottom edge on the box's bottom front edge, then swing the top of the lid down until all four mitres sit. Pushed straight on, the lid would hit the switch plate. The mitres centre the lid; leave the dowel holes empty.
-7. Push the USB-C socket into the port pad from outside until its snap wings click in behind the wall; its pocket is split between box and lid.
-8. Glue the lid along its mitres, or hold it with a few dots of hot glue or tape so the cube can be opened again. To open it, take the USB-C socket out, then swing the lid open about the bottom edge.
+2. Press each panel into its shell, LEDs towards the baffles. On the 65 mm cube the 66 mm side runs along the long side of the pocket. A few dots of glue on the clamp ring hold it.
+3. Glue the front and bottom port shells together along their mitre. Both port pockets are split between these two shells, so fit the parts now, while the corner is still open: the switch from inside (plate against the inside of the wall, lever through the slot, glued there), and the USB-C socket from outside until its snap wings click in behind the wall.
+4. Wire the panels, ESP32 and battery inside the cube. The USB-C and switch leads come in from their pockets through the slot between the front and bottom panel corners.
+5. Glue the other four shells on one by one along their mitres. Each goes on straight along its own face; tape holds the cube square while the glue sets. Leave the last shell dry-fitted, held with tape or a few dots of hot glue, if you want to open the cube again.
 
-The edge walls are translucent, so some light passes from the edge cells of one face into the next. Along the lid, painting the mitre faces white or black before gluing stops it; inside the box the edge walls are shared, so a little bleed stays.
+The mitre walls are translucent, so some light passes from the edge cells of one face into the next. Painting the mitre faces white or black before gluing stops it.
 
 ## Rebuilding
 
