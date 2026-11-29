@@ -271,14 +271,15 @@ surface does not flicker. A step takes ~17 ms on the ESP32-S3.
 ## Enclosure
 
 [`case/voxel-skin/`](case/voxel-skin/README.md) holds the Voxel Skin
-enclosure: a translucent resin cube printed as an open box of five faces and
-a lid for the front. On every face the skin, the edge bevels and the edge
-walls are one 1.4 mm wall that carries the load, with 1.3 mm light baffles
-inside. The USB-C socket and slide switch sit on the bottom front edge. One
-generator builds two sizes:
+enclosure: six mitred, translucent resin face shells. On every shell the skin,
+the rounded edges and the mitre walls are one 1.4 mm wall that carries the
+load, with 1.3 mm light baffles inside and 6 mm between the LEDs and the
+skin. The USB-C socket and slide switch sit on the bottom front edge, and an
+optional triangular stand holds the cube on one corner. One generator builds
+two sizes:
 
-- `65x65/`: an 86 mm cube for rigid 65 × 66 mm panels;
-- `80x80/`: a 100 mm cube for flexible 80 × 80 mm panels.
+- `65x65/`: an 89.6 mm cube for rigid 65 × 66 mm panels;
+- `80x80/`: a 103.6 mm cube for flexible 80 × 80 mm panels.
 
 `.github/workflows/pages.yml` publishes `case/` to GitHub Pages, with 3D
 viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
