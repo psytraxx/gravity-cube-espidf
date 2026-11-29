@@ -4,8 +4,9 @@
  * Core 0 (this task) reads the IMU, runs the physics and builds frames;
  * core 1 sends them to the LEDs. The RMT send takes ~11.5 ms per changed
  * frame, so the two overlap: core 0 computes the next frame while core 1
- * sends the current one, and only waits if core 1 is still busy. Wi-Fi
- * and firmware updates run on core 1 too (ota.c). */
+ * sends the current one, and only waits if core 1 is still busy. Wi-Fi,
+ * firmware updates and the link to other cubes run on core 1 too (ota.c,
+ * link.c); core 0 takes their messages each frame. */
 #include "assembly.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -20,6 +21,7 @@
 #include "link.h"
 #include "ota.h"
 #include "panel.h"
+#include "proximity.h"
 #include "sdkconfig.h"
 #include "view.h"
 #include "ws2812.h"
@@ -35,6 +37,17 @@ static const char *TAG = "cube";
 #define MAX_SAMPLES 48
 
 #define LOG_EVERY 100
+
+/* Physics steps between beacons: about ten a second. */
+#define BEACON_STEPS ((100 + CONFIG_CUBE_FRAME_MS / 2) / CONFIG_CUBE_FRAME_MS)
+
+#if CONFIG_CUBE_LINK
+#define RSSI_1M   CONFIG_CUBE_LINK_RSSI_1M
+#define PATH_LOSS (CONFIG_CUBE_LINK_PATH_LOSS / 10.0f)
+#else
+#define RSSI_1M   (-50)
+#define PATH_LOSS 2.5f
+#endif
 
 /* Frames from core 0 to core 1. One slot. */
 static QueueHandle_t s_frames;
@@ -56,6 +69,69 @@ static void led_task(void *arg)
             ESP_LOGW(TAG, "LED refresh failed: %s", esp_err_to_name(err));
         }
         s_led_send_us = esp_timer_get_time() - start;
+    }
+}
+
+static void log_peer(const char *what, const prox_peer_t *peer)
+{
+    ESP_LOGI(TAG, "%s cube %02x:%02x:%02x", what, peer->mac[3], peer->mac[4], peer->mac[5]);
+}
+
+/* Beacons out, messages in. A hue from another cube replaces `hue`. */
+static void link_step(proximity_t *prox, const activity_t *activity, uint32_t loops, uint32_t *hue)
+{
+    const int64_t now = esp_timer_get_time();
+    if (activity->bump) {
+        link_send_beacon(activity->moving, true);
+        const prox_peer_t *peer = proximity_bump(prox, now);
+        if (peer) {
+            log_peer("Touched", peer);
+        }
+    } else if (loops % BEACON_STEPS == 0) {
+        link_send_beacon(activity->moving, false);
+    }
+
+    link_event_t e;
+    while (link_poll(&e)) {
+        if (e.type == LINK_HUE) {
+            *hue = e.value;
+            ESP_LOGI(TAG, "Hue %lu from another cube (%d dBm)", (unsigned long)*hue, e.rssi);
+            continue;
+        }
+        prox_peer_t *peer;
+        switch (proximity_beacon(prox, e.mac, e.rssi, e.value & LINK_MOVING, e.value & LINK_BUMP,
+                                 activity->moving, e.time_us, &peer)) {
+        case PROX_TOUCHED:
+            log_peer("Touched", peer);
+            break;
+        case PROX_CALIBRATED:
+            log_peer("Calibrated on", peer);
+            ESP_LOGI(TAG, "  RSSI at 1 m is %.0f dBm (Signal strength at 1 m in menuconfig "
+                          "keeps it)", prox->rssi_1m);
+            break;
+        case PROX_UPDATED:
+            break;
+        }
+    }
+}
+
+static void log_distances(const proximity_t *prox, bool moving)
+{
+    const int64_t now = esp_timer_get_time();
+    for (int i = 0; i < PROX_PEERS; i++) {
+        const prox_peer_t *peer = &prox->peers[i];
+        if (!proximity_present(peer, now)) {
+            continue;
+        }
+        /* One standard deviation either side. */
+        const float sd = sqrtf(peer->var);
+        ESP_LOGI(TAG, "Cube %02x:%02x:%02x: %.2f m (%.2f-%.2f), RSSI %.1f +- %.1f dBm, %s%s",
+                 peer->mac[3], peer->mac[4], peer->mac[5],
+                 proximity_distance(prox, peer->rssi),
+                 proximity_distance(prox, peer->rssi + sd),
+                 proximity_distance(prox, peer->rssi - sd), peer->rssi, sd,
+                 moving || peer->moving ? "moving" : "still",
+                 peer->calib_left > 0 ? ", calibrating" : "");
     }
 }
 
@@ -114,6 +190,11 @@ void app_main(void)
     motion_filter_t motion;
     motion_filter_init(&motion, MOTION_SMOOTHING, MOTION_GAIN);
 
+    activity_t activity;
+    activity_init(&activity);
+    static proximity_t prox;
+    proximity_init(&prox, RSSI_1M, PATH_LOSS);
+
     static imu_sample_t samples[MAX_SAMPLES];
     static frame_t frame;
     /* No IMU (or no new sample): gravity towards z == 0. */
@@ -129,12 +210,6 @@ void app_main(void)
             ESP_LOGI(TAG, "Double tap: hue %lu", (unsigned long)hue);
             link_send_hue(hue);
         }
-        uint32_t remote_hue;
-        int rssi;
-        if (link_poll_hue(&remote_hue, &rssi)) {
-            hue = remote_hue;
-            ESP_LOGI(TAG, "Hue %lu from another cube (%d dBm)", (unsigned long)hue, rssi);
-        }
 
         /* Every sample since the last frame: the gyro is integrated over
          * all of them, and their mean is this frame's acceleration. */
@@ -143,6 +218,8 @@ void app_main(void)
             ESP_LOGW(TAG, "IMU read failed");
         }
         imu_batch(&imu, samples, n, BMI160_SAMPLE_MS / 1000.0f);
+        activity_update(&activity, samples, n < 0 ? 0 : n);
+        link_step(&prox, &activity, loops, &hue);
 
         const int64_t start = esp_timer_get_time();
         fluid_set_rotation(&fluid, imu.rotation);
@@ -159,6 +236,9 @@ void app_main(void)
                      "physics %lld us, frame %lld us, LED send %lld us",
                      (unsigned long)loops, imu.accel.x, imu.accel.y, imu.accel.z, v3_len(imu.accel),
                      imu.rate.x, imu.rate.y, imu.rate.z, physics_us, frame_us, s_led_send_us);
+        }
+        if (loops % (LOG_EVERY / 2) == 0) {
+            log_distances(&prox, activity.moving);
         }
         if (loops == LOG_EVERY) {
             ota_app_ok();

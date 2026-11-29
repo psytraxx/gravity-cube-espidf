@@ -217,6 +217,8 @@ Without a token, anyone on the network can reflash the cube.
 | Update token | empty | Updates need `Authorization: Bearer <token>`; empty lets anyone on the network update |
 | Link with other cubes | on | Double taps change the colour of every linked cube, see [Linked cubes](#linked-cubes) |
 | Channel without Wi-Fi | 1 | Link channel when no Wi-Fi SSID is set |
+| Signal strength at 1 m | -50 dBm | Starting point of the [distance estimate](#distance-between-cubes); a touch measures it |
+| Path loss exponent (x10) | 25 | How fast the signal falls with distance: 20 in free space, 25 to 35 indoors |
 
 The particle count and colour are in [`main/core/config.h`](main/core/config.h).
 
@@ -301,9 +303,61 @@ sequenceDiagram
 - **Cores.** Packets arrive in the Wi-Fi task on core 1, which only queues
   them; the main loop on core 0 takes the hue at its next frame.
 
-The monitor logs every hue that comes in with its signal strength (RSSI),
-a first rough measure of how far away the other cube is. The message
-format is in [`main/core/link_msg.h`](main/core/link_msg.h).
+The monitor logs every hue that comes in with its signal strength (RSSI).
+The message format is in [`main/core/link_msg.h`](main/core/link_msg.h).
+
+### Distance between cubes
+
+Every cube also sends a beacon ten times a second, and every other cube
+turns the beacon's signal strength into a distance. RSSI alone makes a
+poor ruler: single readings scatter by several dB, a person or a wall in
+between takes 10 dB or more, and every 6 dB is roughly a factor of two
+in distance. The IMUs of both cubes make it better in two ways.
+
+```mermaid
+flowchart LR
+    IMU[IMU samples] --> ACT[Still, moving<br/>or bump]
+    ACT -->|own state| KF
+    ACT -->|flags| BEACON[Beacon out<br/>10 a second]
+    PEER[Beacon from<br/>another cube] -->|RSSI| KF[RSSI filter]
+    PEER -->|its state| KF
+    PEER -->|its bump| TOUCH{Bumps at the<br/>same time?}
+    ACT -->|own bump| TOUCH
+    TOUCH -->|yes: 10 cm apart| MODEL[Signal-to-distance<br/>model]
+    KF --> DIST[Distance]
+    MODEL --> DIST
+```
+
+- **Motion.** Each beacon says whether its cube moves: whether its
+  rotation or its acceleration besides gravity rose above a small limit
+  in the last half second. While neither cube moves, the distance cannot
+  change, so the filter averages the readings over many seconds and
+  drops any that stray more than three standard deviations (fades and
+  reflections). Five in a row get through, since then something did
+  change. Once either cube moves, the filter follows new readings within
+  a second.
+- **Touch.** A knock of two cubes against each other jolts both IMUs at
+  once. Each cube broadcasts its bump; two bumps within 100 ms are a
+  touch, and the cubes are then about 10 cm apart, antenna to antenna.
+  Leave them touching for a few seconds: the mean RSSI of 20 still
+  readings sets the model, and the monitor logs the RSSI at 1 m it
+  implies. That value can go into *Signal strength at 1 m* to keep it
+  across restarts.
+
+The model is the log-distance law, *RSSI = RSSI at 1 m − 10 · exponent ·
+log10(distance / 1 m)*. About once a second the monitor logs every cube
+in range with its distance, a range of one standard deviation either
+side, and whether the cubes move:
+
+```
+Cube 3a:7f:10: 0.84 m (0.77-0.92), RSSI -55.6 +- 0.9 dBm, still
+```
+
+Expect a still estimate to hold steady to within about 10 %, but to be
+off by a factor of two or more whenever the room around it changes: a
+person walking past, or a cube turned so that its antenna faces another
+way. That is good enough for near, middle and far, not for centimetres.
+The filter and its limits are in [`main/core/proximity.h`](main/core/proximity.h).
 
 ## Enclosure
 
@@ -327,10 +381,10 @@ viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
 |---|---|
 | `main/main.c` | Main loop on core 0, LED task on core 1 |
 | `main/ota.c` | Wi-Fi, mDNS and the update server on core 1; keeps or rolls back a new image |
-| `main/link.c` | ESP-NOW link to other cubes: broadcasts double taps, takes them up from the others |
+| `main/link.c` | ESP-NOW link to other cubes: broadcasts double taps and beacons, takes them up from the others |
 | `main/bmi160.c` | BMI160 over SPI: setup, gyro calibration, FIFO reads |
 | `main/ws2812.c` | WS2812 chain through the `espressif/led_strip` component (RMT) |
-| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages |
+| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, distance between cubes |
 | `test/host/` | Unity tests for `main/core`, run on the host |
 | `case/` | Enclosure: generator, STLs and 3D viewers |
 

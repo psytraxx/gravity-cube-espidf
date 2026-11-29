@@ -20,11 +20,19 @@ bool link_decode(const uint8_t *buf, size_t len, link_msg_t *m)
     if (len != LINK_MSG_SIZE || buf[0] != 'G' || buf[1] != 'C' || buf[2] != LINK_VERSION) {
         return false;
     }
-    if (buf[3] != LINK_HUE) {
-        return false;
-    }
     const uint16_t value = (uint16_t)(buf[6] | buf[7] << 8);
-    if (value >= 360) {
+    switch (buf[3]) {
+    case LINK_HUE:
+        if (value >= 360) {
+            return false;
+        }
+        break;
+    case LINK_BEACON:
+        if (value & ~(LINK_MOVING | LINK_BUMP)) {
+            return false;
+        }
+        break;
+    default:
         return false;
     }
     m->type = (link_type_t)buf[3];

@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "esp_now.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -16,22 +17,19 @@ static const char *TAG = "link";
  * receivers drop the repeats by sequence number. */
 #define REPEATS 3
 
-/* Messages waiting for the main loop. */
-#define QUEUE_LEN 4
-
-typedef struct {
-    uint16_t hue;
-    int8_t rssi;
-} hue_msg_t;
+/* Messages waiting for the main loop: a few beacons per cube per frame
+ * at most, and the odd hue. */
+#define QUEUE_LEN 16
 
 static const uint8_t BROADCAST[ESP_NOW_ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
-static QueueHandle_t s_hues;
+static QueueHandle_t s_events;
 static bool s_up;          /* written once on core 1, read on core 0 */
 static uint16_t s_seq;     /* used by the sender only (core 0) */
 static link_dedup_t s_dedup; /* used by the receive callback only */
 
-/* Runs in the Wi-Fi task: decode, drop repeats and hand over. */
+/* Runs in the Wi-Fi task: decode, drop repeats and hand over, stamped
+ * with the arrival time (bumps are matched by it). */
 static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
     link_msg_t m;
@@ -39,15 +37,19 @@ static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int le
         !link_dedup_is_new(&s_dedup, info->src_addr, m.seq)) {
         return;
     }
-    if (m.type == LINK_HUE) {
-        const hue_msg_t msg = {.hue = m.value, .rssi = (int8_t)info->rx_ctrl->rssi};
-        xQueueSend(s_hues, &msg, 0);
-    }
+    link_event_t e = {
+        .type = m.type,
+        .value = m.value,
+        .rssi = info->rx_ctrl->rssi,
+        .time_us = esp_timer_get_time(),
+    };
+    memcpy(e.mac, info->src_addr, sizeof(e.mac));
+    xQueueSend(s_events, &e, 0);
 }
 
 void link_start(void)
 {
-    s_hues = xQueueCreate(QUEUE_LEN, sizeof(hue_msg_t));
+    s_events = xQueueCreate(QUEUE_LEN, sizeof(link_event_t));
     link_dedup_init(&s_dedup);
     s_seq = (uint16_t)esp_random(); /* so a restarted cube is not taken for a repeat */
 
@@ -69,18 +71,18 @@ void link_start(void)
     wifi_second_chan_t second;
     ESP_ERROR_CHECK(esp_wifi_get_channel(&channel, &second));
     __atomic_store_n(&s_up, true, __ATOMIC_RELEASE);
-    ESP_LOGI(TAG, "ESP-NOW up on channel %u: double taps reach every cube on it", channel);
+    ESP_LOGI(TAG, "ESP-NOW up on channel %u: double taps and beacons reach every cube on it", channel);
 }
 
-void link_send_hue(uint32_t hue)
+static void broadcast(link_type_t type, uint16_t value, int repeats)
 {
     if (!__atomic_load_n(&s_up, __ATOMIC_ACQUIRE)) {
         return;
     }
-    const link_msg_t m = {.type = LINK_HUE, .seq = ++s_seq, .value = (uint16_t)(hue % 360)};
+    const link_msg_t m = {.type = type, .seq = ++s_seq, .value = value};
     uint8_t buf[LINK_MSG_SIZE];
     const size_t len = link_encode(&m, buf);
-    for (int i = 0; i < REPEATS; i++) {
+    for (int i = 0; i < repeats; i++) {
         const esp_err_t err = esp_now_send(BROADCAST, buf, len);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "Send failed: %s", esp_err_to_name(err));
@@ -89,16 +91,21 @@ void link_send_hue(uint32_t hue)
     }
 }
 
-bool link_poll_hue(uint32_t *hue, int *rssi)
+void link_send_hue(uint32_t hue)
+{
+    broadcast(LINK_HUE, (uint16_t)(hue % 360), REPEATS);
+}
+
+void link_send_beacon(bool moving, bool bump)
+{
+    /* A lost beacon only costs one reading, but a lost bump a touch. */
+    broadcast(LINK_BEACON, (moving ? LINK_MOVING : 0) | (bump ? LINK_BUMP : 0), bump ? REPEATS : 1);
+}
+
+bool link_poll(link_event_t *e)
 {
     if (!__atomic_load_n(&s_up, __ATOMIC_ACQUIRE)) {
         return false;
     }
-    hue_msg_t msg;
-    if (xQueueReceive(s_hues, &msg, 0) != pdTRUE) {
-        return false;
-    }
-    *hue = msg.hue;
-    *rssi = msg.rssi;
-    return true;
+    return xQueueReceive(s_events, e, 0) == pdTRUE;
 }

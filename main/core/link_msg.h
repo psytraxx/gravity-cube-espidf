@@ -6,7 +6,10 @@
  * acknowledged, so each one goes out a few times with the same sequence
  * number, and the receiver drops the repeats.
  *
- *   LINK_HUE  the sender's fluid changed to this hue (a double tap) */
+ *   LINK_HUE     the sender's fluid changed to this hue (a double tap)
+ *   LINK_BEACON  ten times a second: the sender is here, and whether it
+ *                moves or just bumped into something (LINK_MOVING,
+ *                LINK_BUMP); its RSSI is a distance reading */
 #pragma once
 
 #include <stdbool.h>
@@ -18,12 +21,17 @@
 
 typedef enum {
     LINK_HUE = 1,
+    LINK_BEACON = 2,
 } link_type_t;
+
+/* LINK_BEACON flags */
+#define LINK_MOVING 0x1
+#define LINK_BUMP   0x2
 
 typedef struct {
     link_type_t type;
     uint16_t seq;   /* the same for every repeat of one message */
-    uint16_t value; /* LINK_HUE: hue in degrees, 0..359 */
+    uint16_t value; /* LINK_HUE: hue in degrees, 0..359; LINK_BEACON: flags */
 } link_msg_t;
 
 /* Writes `m` to `buf` (at least LINK_MSG_SIZE bytes); returns the length. */

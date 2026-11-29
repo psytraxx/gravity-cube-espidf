@@ -43,6 +43,19 @@ static void test_rejects_foreign_packets(void)
     TEST_ASSERT_FALSE(decodes_with(7, 2));                         /* hue 2 * 256 + 120 */
 }
 
+static void test_beacon_flags(void)
+{
+    const link_msg_t in = {.type = LINK_BEACON, .seq = 9, .value = LINK_MOVING | LINK_BUMP};
+    uint8_t buf[LINK_MSG_SIZE];
+    link_encode(&in, buf);
+    link_msg_t out;
+    TEST_ASSERT_TRUE(link_decode(buf, sizeof(buf), &out));
+    TEST_ASSERT_EQUAL(LINK_BEACON, out.type);
+    TEST_ASSERT_EQUAL(LINK_MOVING | LINK_BUMP, out.value);
+    buf[6] = 0x4; /* a flag this version doesn't know */
+    TEST_ASSERT_FALSE(link_decode(buf, sizeof(buf), &out));
+}
+
 static void test_drops_repeats_per_sender(void)
 {
     link_dedup_t d;
@@ -72,6 +85,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_round_trip);
     RUN_TEST(test_rejects_foreign_packets);
+    RUN_TEST(test_beacon_flags);
     RUN_TEST(test_drops_repeats_per_sender);
     RUN_TEST(test_more_senders_than_slots);
     return UNITY_END();
