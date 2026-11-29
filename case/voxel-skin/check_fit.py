@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["manifold3d", "trimesh", "numpy", "rtree", "scipy", "shapely"]
+# ///
 """Fit and printability checks for the Voxel Skin. Run after changing generate.py.
 
 Interference checks build solids with manifold3d and measure overlap volume;
@@ -10,8 +14,8 @@ any overlap above 0.001 mm3 fails. Wall checks cast rays through the STLs:
 - every feature must be at least MIN_PART thick, counting wedges up to 45
   degrees.
 
-    python3 check_fit.py                        # 65 mm panels
-    VOXEL_PROFILE=80x80 python3 check_fit.py    # 80 mm panels
+    uv run check_fit.py                        # 65 mm panels
+    VOXEL_PROFILE=80x80 uv run check_fit.py    # 80 mm panels
 """
 
 import itertools
@@ -104,6 +108,23 @@ print("== light cells")
 for name, side in g.PORT_FACES.items():
     cells = g.sum_all(g.light_cells(side)).rotate(g.FACES[name])
     check(f"{name} port pockets vs light cells, 0.4 mm margin", (grown(cut) ^ cells).volume())
+check("dowel slots vs light cells, 0.4 mm margin",
+      (grown(g.pin_slots()) ^ (g.sum_all(g.light_cells(0)) - g.pin_bosses())).volume())
+check("dowel slots vs port pockets", sum((g.pin_slots().rotate(g.FACES[n]) ^ cut).volume() for n in g.PORT_FACES))
+
+print("== dowels")
+pins = g.sum_all([g.dowels().rotate(r) for r in g.FACES.values()])  # 24 pins, 2 mm x 5.5 mm, in place
+check("24 dowels vs the shells and panels", (pins ^ parts).volume() + (pins ^ allboards).volume())
+# any shell can go on last: slide it on along its face normal past the pins already in its neighbours
+worst = 0.0
+for name, r in g.FACES.items():
+    n = [0.0, 0.0, 0.0]  # the shell's outward face normal
+    n[{"front": 2, "back": 2, "top": 1, "bottom": 1, "right": 0, "left": 0}[name]] = \
+        1.0 if name in ("front", "top", "right") else -1.0
+    for t in np.arange(0.25, 15.0, 0.25):
+        moved = shells[name].translate([v * t for v in n])
+        worst = max(worst, (moved ^ pins).volume())
+check("every shell slides on last past the pins in its neighbours", worst)
 
 print(f"== printability: outer walls >= {g.MIN_WALL} mm, every part >= {g.MIN_PART} mm")
 
@@ -143,10 +164,18 @@ def outer_surface(pts):
     return on_face | on_bevel | on_mitre
 
 
-def edge_wall(nn):
-    """Faces at 45 degrees between two axes: the mitre walls, from inside and out."""
+PIN_ZONE = None
+
+
+def edge_wall(pts, nn):
+    """Faces at 45 degrees between two axes: the mitre walls, from inside and out. The dowel
+    bosses and slots are left out; they are parts, held to MIN_PART."""
+    global PIN_ZONE
+    if PIN_ZONE is None:
+        PIN_ZONE = g.to_trimesh(grown(g.pin_slots() + g.pin_bosses(), 0.3))
     a = np.sort(np.abs(nn), axis=1)
-    return np.isclose(a[:, 1], 0.7071, atol=0.01) & np.isclose(a[:, 2], 0.7071, atol=0.01)
+    sel = np.isclose(a[:, 1], 0.7071, atol=0.01) & np.isclose(a[:, 2], 0.7071, atol=0.01)
+    return sel & ~PIN_ZONE.contains(pts)
 
 
 for fname in ("shell.stl", "shell_port_front.stl", "shell_port_bottom.stl", "fit_test.stl"):
@@ -164,7 +193,7 @@ for fname in ("shell.stl", "shell_port_front.stl", "shell_port_bottom.stl", "fit
     check(f"{fname} thinnest part {thinnest:.2f} mm (>= {g.MIN_PART})",
           g.MIN_PART - thinnest if thinnest < g.MIN_PART - 0.005 else 0.0)
     if fname != "fit_test.stl":
-        sel = (outer_surface(pts[ri]) | edge_wall(nn[ri])) & (dot < -0.9)
+        sel = (outer_surface(pts[ri]) | edge_wall(pts[ri], nn[ri])) & (dot < -0.9)
         wall = float(d[sel].min())
         check(f"{fname} thinnest outer and edge wall {wall:.2f} mm (>= {g.MIN_WALL})",
               g.MIN_WALL - wall if wall < g.MIN_WALL - 0.005 else 0.0)
