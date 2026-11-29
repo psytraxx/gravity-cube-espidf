@@ -116,4 +116,28 @@ config CUBE_OTA_TOKEN
 
 endmenu
 
+menu "Cube link (ESP-NOW)"
+
+config CUBE_LINK
+    bool "Link with other cubes"
+    default y
+    help
+        Broadcast double taps over ESP-NOW and take them up from other
+        cubes, so every cube in range changes colour together. Needs the
+        radio: with no Wi-Fi SSID set, the radio still runs, on the
+        channel below.
+
+config CUBE_LINK_CHANNEL
+    int "Channel without Wi-Fi"
+    default 1
+    range 1 13
+    depends on CUBE_LINK
+    help
+        Wi-Fi channel for the link when no Wi-Fi SSID is set. Cubes on a
+        Wi-Fi network use the network's channel instead, so linked cubes
+        must either join the same network or all have no SSID and the same
+        channel here.
+
+endmenu
+
 endmenu

@@ -3,7 +3,8 @@
 Firmware for an 8x8x8 LED cube whose particles fall the way the cube is
 tilted. Tilt it and the fluid flows downhill; shake it and the fluid
 sloshes; spin it and the fluid swirls against the spin and out to the
-walls. A double tap gives the fluid a new, random colour.
+walls. A double tap gives the fluid a new, random colour, on this cube and
+every linked cube in range.
 
 It runs on an ESP32-S3 (ESP32-S3 SuperMini) with a BMI160 IMU and
 six 8x8 WS2812 panels, and is written in C for ESP-IDF 6.1. The physics is
@@ -214,6 +215,8 @@ Without a token, anyone on the network can reflash the cube.
 | Wi-Fi SSID, password | empty | Network for updates over Wi-Fi; an empty SSID turns Wi-Fi off |
 | Hostname | cube | Answers at `http://cube.local/` |
 | Update token | empty | Updates need `Authorization: Bearer <token>`; empty lets anyone on the network update |
+| Link with other cubes | on | Double taps change the colour of every linked cube, see [Linked cubes](#linked-cubes) |
+| Channel without Wi-Fi | 1 | Link channel when no Wi-Fi SSID is set |
 
 The particle count and colour are in [`main/core/config.h`](main/core/config.h).
 
@@ -223,6 +226,8 @@ The particle count and colour are in [`main/core/config.h`](main/core/config.h).
 flowchart LR
     IMU[BMI160 FIFO<br/>200 Hz] --> MF[motion filter]
     TAP[BMI160 tap engine] -->|double tap: random hue| FB
+    TAP -->|hue| NOW[ESP-NOW<br/>other cubes]
+    NOW -->|hue| FB
     MF -->|gravity + amplified motion| FX[fluid step]
     IMU -->|gyro, integrated| FX
     FX --> FB[frame builder]
@@ -268,6 +273,38 @@ outflow, so the fluid keeps its volume. A voxel lights once the particle
 density at its centre reaches 1.2 and goes dark below 0.4, so a settled
 surface does not flicker. A step takes ~17 ms on the ESP32-S3.
 
+## Linked cubes
+
+Cubes in range of each other change colour together: a double tap on one
+picks the new hue on all of them. Each cube broadcasts its new hue over
+[ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/network/esp_now.html),
+Espressif's connectionless Wi-Fi packets, so there is no pairing and no
+router in the path; any number of cubes join in.
+
+```mermaid
+sequenceDiagram
+    participant A as Cube A
+    participant B as Cube B
+    A->>A: double tap: new hue
+    A--)B: hue, sequence n (3 times)
+    B->>B: first copy of n: take the hue
+```
+
+- **Channel.** ESP-NOW only reaches cubes on the same Wi-Fi channel. Cubes
+  that join the same Wi-Fi network share its channel. Cubes with no SSID
+  set run the radio for the link alone, on *Channel without Wi-Fi*; give
+  them all the same one.
+- **Delivery.** Broadcasts are not acknowledged, so each message goes out
+  three times with one sequence number, and the receiver drops the
+  repeats. Wi-Fi power saving is off, because a sleeping radio misses
+  ESP-NOW packets.
+- **Cores.** Packets arrive in the Wi-Fi task on core 1, which only queues
+  them; the main loop on core 0 takes the hue at its next frame.
+
+The monitor logs every hue that comes in with its signal strength (RSSI),
+a first rough measure of how far away the other cube is. The message
+format is in [`main/core/link_msg.h`](main/core/link_msg.h).
+
 ## Enclosure
 
 [`case/voxel-skin/`](case/voxel-skin/README.md) holds the Voxel Skin
@@ -290,9 +327,10 @@ viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
 |---|---|
 | `main/main.c` | Main loop on core 0, LED task on core 1 |
 | `main/ota.c` | Wi-Fi, mDNS and the update server on core 1; keeps or rolls back a new image |
+| `main/link.c` | ESP-NOW link to other cubes: broadcasts double taps, takes them up from the others |
 | `main/bmi160.c` | BMI160 over SPI: setup, gyro calibration, FIFO reads |
 | `main/ws2812.c` | WS2812 chain through the `espressif/led_strip` component (RMT) |
-| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching |
+| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages |
 | `test/host/` | Unity tests for `main/core`, run on the host |
 | `case/` | Enclosure: generator, STLs and 3D viewers |
 

@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "motion.h"
 #include "bmi160.h"
+#include "link.h"
 #include "ota.h"
 #include "panel.h"
 #include "sdkconfig.h"
@@ -126,6 +127,13 @@ void app_main(void)
             /* At least 60 degrees from the last hue, so the change shows. */
             hue = (hue + 60 + esp_random() % 241) % 360;
             ESP_LOGI(TAG, "Double tap: hue %lu", (unsigned long)hue);
+            link_send_hue(hue);
+        }
+        uint32_t remote_hue;
+        int rssi;
+        if (link_poll_hue(&remote_hue, &rssi)) {
+            hue = remote_hue;
+            ESP_LOGI(TAG, "Hue %lu from another cube (%d dBm)", (unsigned long)hue, rssi);
         }
 
         /* Every sample since the last frame: the gyro is integrated over

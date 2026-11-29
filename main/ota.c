@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include "link.h"
 #include "mdns.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
@@ -72,7 +73,8 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     }
 }
 
-static void wifi_init(void)
+/* NVS (the Wi-Fi driver keeps its calibration there) and the event loop. */
+static void radio_base_init(void)
 {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -80,9 +82,27 @@ static void wifi_init(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
-
-    ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+}
+
+#if CONFIG_CUBE_LINK
+/* No network: start the radio for the cube link alone, on a fixed channel. */
+static void radio_only_init(void)
+{
+    radio_base_init();
+    const wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_channel(CONFIG_CUBE_LINK_CHANNEL, WIFI_SECOND_CHAN_NONE));
+}
+#endif
+
+static void wifi_init(void)
+{
+    radio_base_init();
+    ESP_ERROR_CHECK(esp_netif_init());
     esp_netif_t *netif = esp_netif_create_default_wifi_sta();
     ESP_ERROR_CHECK(esp_netif_set_hostname(netif, CONFIG_CUBE_HOSTNAME));
 
@@ -237,7 +257,13 @@ static void net_task(void *arg)
         server_start();
     } else {
         ESP_LOGW(TAG, "No Wi-Fi SSID set: no updates over Wi-Fi");
+#if CONFIG_CUBE_LINK
+        radio_only_init();
+#endif
     }
+#if CONFIG_CUBE_LINK
+    link_start();
+#endif
     verify_image();
     vTaskDelete(NULL);
 }

@@ -10,8 +10,9 @@
  * network and report a working main loop within two minutes, or crashes
  * before then, the bootloader goes back to the previous image. */
 
-/* Starts Wi-Fi and the update server. Returns straight away. With no SSID
- * set, it only accepts the running image. */
+/* Starts Wi-Fi and the update server, then the cube link (link.h).
+ * Returns straight away. With no SSID set, it only accepts the running
+ * image, and the radio runs for the cube link alone. */
 void ota_start(void);
 
 /* Tells the update check that the main loop runs. */
