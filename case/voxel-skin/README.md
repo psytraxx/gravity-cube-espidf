@@ -126,12 +126,13 @@ The mitre walls are translucent, so some light passes from the edge cells of one
 
 ```bash
 cd case/voxel-skin
-pip install manifold3d trimesh numpy rtree scipy shapely
-python3 generate.py                        # 65x65/
-VOXEL_PROFILE=80x80 python3 generate.py    # 80x80/
-python3 check_fit.py                       # must end with "All checks passed."
-VOXEL_PROFILE=80x80 python3 check_fit.py
+uv run generate.py                        # 65x65/
+VOXEL_PROFILE=80x80 uv run generate.py    # 80x80/
+uv run check_fit.py                       # must end with "All checks passed."
+VOXEL_PROFILE=80x80 uv run check_fit.py
 ```
+
+The scripts carry their dependencies in a [PEP 723](https://peps.python.org/pep-0723/) header, so [uv](https://docs.astral.sh/uv/) installs them on the first run; no virtual environment to set up.
 
 All dimensions are constants at the top of `generate.py`.
 

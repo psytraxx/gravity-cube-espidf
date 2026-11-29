@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["manifold3d", "trimesh", "numpy"]
+# ///
 """Voxel Skin enclosure for the Gravity Cube.
 
 A translucent resin cube printed as six mitred face shells, each holding one
@@ -16,9 +20,10 @@ Two 8x8 panel profiles (VOXEL_PROFILE environment variable), same firmware:
 Coordinates: mm, cube centred on the origin. A shell is modelled with its
 face normal along +Z; the front (skin) face is at z = OUTER.
 
-    pip install manifold3d trimesh numpy rtree
-    python3 generate.py                        # 65 mm panels
-    VOXEL_PROFILE=80x80 python3 generate.py    # 80 mm panels
+    uv run generate.py                        # 65 mm panels
+    VOXEL_PROFILE=80x80 uv run generate.py    # 80 mm panels
+
+uv reads the dependencies from the header above and installs them on first run.
 """
 
 import json

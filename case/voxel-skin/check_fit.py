@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["manifold3d", "trimesh", "numpy", "rtree", "scipy", "shapely"]
+# ///
 """Fit and printability checks for the Voxel Skin. Run after changing generate.py.
 
 Interference checks build solids with manifold3d and measure overlap volume;
@@ -10,8 +14,8 @@ any overlap above 0.001 mm3 fails. Wall checks cast rays through the STLs:
 - every feature must be at least MIN_PART thick, counting wedges up to 45
   degrees.
 
-    python3 check_fit.py                        # 65 mm panels
-    VOXEL_PROFILE=80x80 python3 check_fit.py    # 80 mm panels
+    uv run check_fit.py                        # 65 mm panels
+    VOXEL_PROFILE=80x80 uv run check_fit.py    # 80 mm panels
 """
 
 import itertools
