@@ -40,8 +40,8 @@
  "port_edge": 42.02,
  "skin": 1.4,
  "baffle": 1.3,
- "shell_cm3": 33.6,
- "cube_cm3": 202.3,
+ "shell_cm3": 33.7,
+ "cube_cm3": 202.5,
  "stand_cm3": 18.1,
  "stand_to_cube": [
   0.788675,
