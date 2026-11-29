@@ -30,7 +30,7 @@ Inside the skin, **1.3 mm** baffles split the light into 8×8 funnel cells, **6.
 
 The panel sits in a pocket with a short lip at its edge. A clamp ring rests on the panel margin, outside the LEDs and the capacitors; the baffles stop 1.3 mm above the panel. The panel backs sit 1.2 mm inside the neighbouring panel edges.
 
-The shells have no dowels. A dowel square to a 45° mitre only works on a joint that closes along the dowel; every shell after the first pair meets two or more neighbours at once, at different angles. The mitres line the shells up instead: each shell sits in the 45° corners of its neighbours.
+Two 2 mm dowels cross every mitre, 24 in all. Each hole sits in a small boss at the root of the mitre wall, centred on the baffle between the outer two LED columns and clear of the panel and the LEDs. A round hole would stop a shell from going on once it meets two neighbours, as every shell after the first pair does. So each hole runs on as a slot towards the back of the shell, straight along the direction the shell slides on. A pin already standing in a neighbour slides up the slot, so any shell can go on last. Once both shells of a joint are on, the pin sits in two slots at right angles and cannot move, and it stops the shells from sliding along their edge. The slots open towards the inside of the cube and stay clear of the light cells.
 
 The USB-C socket and the SS12F15 switch sit on a flat pad along the middle of the bottom front edge: a 45° flat cut 2.5 mm into the rounding (about 4.9 mm wide), split between the front and bottom shells. They point diagonally into the wedge between the front and bottom panels. Above them the outermost cells stop short of the edge (columns 1–6 on the 65 mm cube, 2–5 on the 80 mm cube), leaving solid resin for the pockets. The leads pass between the two panel corners into the cube; with centred panels that slot is 1.7 mm wide.
 
@@ -106,6 +106,7 @@ With the bottom back right corner down, the front face and the USB-C / switch ed
 | 6 | 80 × 80 mm only: backing sheet 80 × 80 × 1 mm (aluminium, FR4 or acrylic) |
 | 1 | Snap-in USB-C socket with leads: flange 15.8 × 8.2 × 2.0, body 12.2 × 5.2, snap wings 15.6 across |
 | 1 | SS12F15 slide switch: plate 19.6 × 5.5, body 11.5 × 5.5 × 5.0, lugs 7.8 deep |
+| 24 | 2 mm dowel, about 5.5 mm long (1.75 mm filament works) |
 
 A flexible panel will not stay flat on its own: glue it to its backing sheet with thin double-sided tape or a thin layer of glue. The pocket takes a 1.6 mm stack (flexible PCB, adhesive and the 1 mm sheet). If your stack differs, change `PCB_T` and rebuild.
 
@@ -115,9 +116,9 @@ A flexible panel will not stay flat on its own: glue it to its backing sheet wit
 
 1. 80 × 80 mm panels only: glue each flexible panel flat onto its backing sheet.
 2. Press each panel into its shell, LEDs towards the baffles. On the 65 mm cube the 66 mm side runs along the long side of the pocket. A few dots of glue on the clamp ring hold it.
-3. Glue the front and bottom port shells together along their mitre. Both port pockets are split between these two shells, so fit the parts now, while the corner is still open: the switch from inside (plate against the inside of the wall, lever through the slot, glued there), and the USB-C socket from outside until its snap wings click in behind the wall.
+3. Put a dowel with a dab of glue in each hole along one edge of the front shell, then glue the bottom shell on along that mitre. Both port pockets are split between these two shells, so fit the parts now, while the corner is still open: the switch from inside (plate against the inside of the wall, lever through the slot, glued there), and the USB-C socket from outside until its snap wings click in behind the wall.
 4. Wire the panels, ESP32 and battery inside the cube. The USB-C and switch leads come in from their pockets through the slot between the front and bottom panel corners.
-5. Glue the other four shells on one by one along their mitres. Each goes on straight along its own face; tape holds the cube square while the glue sets. Leave the last shell dry-fitted, held with tape or a few dots of hot glue, if you want to open the cube again.
+5. Glue the other four shells on one by one along their mitres. Before each one goes on, put dowels in the holes of the edges it will meet; the new shell goes on straight along its own face, and the dowels slide up its slots. Tape holds the cube square while the glue sets. Leave the last shell dry-fitted, held with tape or a few dots of hot glue, if you want to open the cube again.
 
 The mitre walls are translucent, so some light passes from the edge cells of one face into the next. Painting the mitre faces white or black before gluing stops it.
 

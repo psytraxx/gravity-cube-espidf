@@ -96,6 +96,23 @@ PORT_COLS = (1, 2, 3, 4, 5, 6) if PROFILE == "65x65" else (2, 3, 4, 5)  # the pa
 PORT_BOTTOM = H - PITCH / 2 + 2.5 + 0.8  # outer side of those cells beside the LEDs (0.8 clear of the LED body)
 PORT_EDGE = OUTER - 10.0  # ... and at the skin (35 / 42)
 
+# ---------------------------------------------------------------- pins
+# 2 mm dowels across every mitre, two per edge. Each hole sits in a small boss at the root
+# of the mitre wall, centred on a baffle and clear of the panel and LEDs. A round hole would
+# stop a shell going on once it meets two neighbours, so every hole is a slot: it runs on
+# from the hole towards the back of the shell, straight along the shell's face normal, the
+# way the shell slides on. A pin standing in a neighbour then slides up the slot; once both
+# shells are on, the pin sits in two slots at right angles and cannot move, and it keeps the
+# two shells from sliding along their edge.
+PIN_D = 2.1
+PIN_DEPTH = 3.0  # per side
+PIN_ALONG = (H - PITCH,)  # on the baffle between the outer two LED columns
+BOSS_WALL = 0.9
+BOSS_R = PIN_D / 2 + BOSS_WALL
+# pin axis meets the mitre at x = z = PIN_AT: as low as it can go with the boss clear of the panel corner
+PIN_AT = round((HMAX + FIT + Z_PCB) / 2 + (BOSS_R + 0.15) / SQ2, 1)
+PIN_SLIDE = PIN_DEPTH * SQ2 + PIN_D  # how far a shell travels while a pin in its neighbour enters it
+
 # ---------------------------------------------------------------- USB-C + switch (cube coordinates; front = +Z, bottom = -Y)
 # A snap-in USB-C socket and an SS12F15 slide switch sit on a flat pad cut into the rounded bottom front edge
 # and point diagonally into the wedge between the front and bottom panels.
@@ -173,6 +190,49 @@ def rounded_cube(inset=0.0):
     ball = Manifold.sphere(r, 4 * SEG)
     return Manifold.batch_hull([ball.translate([sx * c, sy * c, sz * c])
                                 for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)])
+
+
+def _pin_axes():
+    """(along, quarter turn) for every dowel of one shell."""
+    return [(s * a, k) for a in PIN_ALONG for s in (-1, 1) for k in range(4)]
+
+
+def _pin(r, length, start):
+    """Cylinder along a pin axis of the +X edge, from start to start + length (measured from the
+    mitre into this shell), still to be placed with _place_pin."""
+    return Manifold.cylinder(length, r, r, SEG).translate([0, 0, start]).rotate([0, -45, 0])
+
+
+def _place_pin(m, along, k):
+    return m.translate([PIN_AT, along, PIN_AT]).rotate([0, 0, 90 * k])
+
+
+def pin_slots():
+    """The dowel holes, each run on as a slot towards the back of the shell (see PIN_SLIDE)."""
+    out = []
+    for along, k in _pin_axes():
+        hole = _pin(PIN_D / 2, 2 * PIN_DEPTH, -PIN_DEPTH)
+        slot = Manifold.batch_hull([hole, hole.translate([0, 0, -PIN_SLIDE])])
+        # where the slot passes the pocket lip it would leave thin flakes of it standing: notch the
+        # lip right through, a little wider than the slot
+        w = PIN_D / 2 + 0.2
+        notch = box(min(HX, HY) + FIT - 0.5, PIN_AT + PIN_D, -w, w, Z_LIP - 1.0, Z_PCB).translate([-PIN_AT, 0, -PIN_AT])
+        out.append(_place_pin(slot + notch, along, k))
+    return sum_all(out)
+
+
+def pin_bosses():
+    """Solid around each dowel slot on this shell's side of the mitre, swept along with the slot."""
+    out = []
+    for along, k in _pin_axes():
+        boss = _pin(BOSS_R, PIN_DEPTH + BOSS_WALL + 0.5, -0.5)
+        out.append(_place_pin(Manifold.batch_hull([boss, boss.translate([0, 0, -PIN_SLIDE])]), along, k))
+    return sum_all(out)
+
+
+def dowels(d=2.0, length=5.5):
+    """The dowels of one shell's four edges, in place (for the checks)."""
+    return sum_all([_place_pin(_pin(d / 2, length, -length / 2), along, k) for along, k in _pin_axes()])
 
 
 # ---------------------------------------------------------------- light cells
@@ -282,12 +342,12 @@ def face_shell(port_side=0):
 
 
 def face_cuts(port_side=0):
-    """Everything removed from a face, in its own frame: pocket, relief and light cells."""
+    """Everything removed from a face, in its own frame: pocket, relief, light cells and dowel slots."""
     ax, ay = HX + FIT, HY + FIT
     rx, ry = HX - CLAMP_RING, HY - CLAMP_RING
     cut = box(-ax, ax, -ay, ay, Z_LIP - 1, Z_PCB)  # panel pocket
     cut = cut + box(-rx, rx, -ry, ry, Z_PCB - 0.01, Z_GRID)  # relief over the LEDs and capacitors
-    return cut + sum_all(light_cells(port_side))
+    return cut + (sum_all(light_cells(port_side)) - pin_bosses()) + pin_slots()
 
 
 def bevel_place(m):
