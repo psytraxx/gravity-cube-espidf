@@ -114,8 +114,9 @@ PIN_DEPTH = 3.0  # per side
 PIN_ALONG = (H - PITCH,)  # on the baffle between the outer two LED columns
 BOSS_WALL = 1.2
 BOSS_R = PIN_D / 2 + BOSS_WALL
-# pin axis meets the mitre at x = z = PIN_AT: as low as it can go with the boss clear of the panel corner
-PIN_AT = round((HMAX + FIT + Z_PCB) / 2 + (BOSS_R + 0.15) / SQ2, 1)
+# pin axis meets the mitre at x = z = PIN_AT: the boss clear of the panel corner, and 0.4 mm
+# more, so the clamp ring keeps more than 1 mm beside the slot
+PIN_AT = round((HMAX + FIT + Z_PCB) / 2 + (BOSS_R + 0.15) / SQ2 + 0.4, 1)
 PIN_SLIDE = PIN_DEPTH * SQ2 + PIN_D  # how far a shell travels while a pin in its neighbour enters it
 
 # ---------------------------------------------------------------- USB-C + switch (cube coordinates; front = +Z, bottom = -Y)
@@ -218,10 +219,10 @@ def pin_slots():
     for along, k in _pin_axes():
         hole = _pin(PIN_D / 2, 2 * PIN_DEPTH, -PIN_DEPTH)
         slot = Manifold.batch_hull([hole, hole.translate([0, 0, -PIN_SLIDE])])
-        # where the slot passes the pocket lip and the clamp ring it would leave thin flakes of them
-        # standing: notch both right through, a little wider than the slot
+        # where the slot passes the pocket lip it would leave thin flakes of it standing: notch the
+        # lip right through, a little wider than the slot
         w = PIN_D / 2 + 0.2
-        notch = box(min(HX, HY) - CLAMP_RING - 0.5, PIN_AT + PIN_D, -w, w, Z_LIP - 1.0, Z_GRID)
+        notch = box(min(HX, HY) + FIT - 0.5, PIN_AT + PIN_D, -w, w, Z_LIP - 1.0, Z_PCB)
         notch = notch.translate([-PIN_AT, 0, -PIN_AT])
         out.append(_place_pin(slot + notch, along, k))
     return sum_all(out)
