@@ -7,9 +7,9 @@ A translucent resin cube printed as six mitred face shells, each holding one WS2
 | | `65x65/` | `80x80/` |
 |---|---|---|
 | Panel | rigid 65 × 66 mm, 8.125 mm pitch | flexible 80 × 80 mm, 10 mm pitch, on a 1 mm backing sheet |
-| Outer cube | **89.6 mm** | **103.6 mm** |
-| Resin | 161 cm³ (26.7 cm³ per shell) | 198 cm³ (33.0 cm³ per shell) |
-| Lit width per face | 82.8 mm | 96.8 mm |
+| Outer cube | **90.0 mm** | **104.0 mm** |
+| Resin | 165 cm³ (27.3 cm³ per shell) | 203 cm³ (33.7 cm³ per shell) |
+| Lit width per face | 83.3 mm | 97.3 mm |
 | Pocket clearance per side | 0.25 mm | 0.4 mm |
 
 View it in 3D: <https://psytraxx.github.io/gravity-cube-espidf/voxel-skin/viewer.html> (add `?p=80x80` for the larger cube).
@@ -26,7 +26,7 @@ flowchart LR
 
 Each shell is a folded plate of constant thickness. The outer skin, the rounded edges and the 45° mitre walls are one continuous **1.4 mm** wall, and this wall carries the load. All twelve edges of the cube are rounded to a 4 mm radius and the corners are spherical; under every rounding the light cells keep 1.4 mm away from the surface. Glued together, the six shells form a closed box: along every edge two mitre walls lie face to face over their whole width (about 13 mm), which gives a large glue joint and a 2.8 mm double wall at each edge.
 
-Inside the skin, **1.3 mm** baffles split the light into 8×8 funnel cells, **6.0 mm** deep from the top of the LEDs to the skin, so each LED spreads over its cell before it reaches the skin. Each baffle is a strip of constant thickness, bent just above the LEDs: square to the face beside them, then sloping out to its place on the skin. As on a bent strip, the face on the inside of the bend starts to slope a little lower than the other, so the baffle stays 1.3 mm thick through the bend; the bend is placed so that this stays above the LEDs. The outermost cells run out to the mitre walls, which reflect their light, so the pixels reach almost to the rounded edges and no solid material runs along the edges.
+Inside the skin, **1.3 mm** baffles split the light into 8×8 funnel cells, **6.2 mm** deep from the top of the LEDs to the skin, so each LED spreads over its cell before it reaches the skin. Each baffle is a strip of constant thickness, bent just above the LEDs: square to the face beside them, then sloping out to its place on the skin. As on a bent strip, the face on the inside of the bend starts to slope a little lower than the other, so the baffle stays 1.3 mm thick through the bend; the bend is placed so that this stays above the LEDs. The outermost cells run out to the mitre walls, which reflect their light, so the pixels reach almost to the rounded edges and no solid material runs along the edges.
 
 The panel sits in a pocket with a short lip at its edge. A clamp ring rests on the panel margin, outside the LEDs and the capacitors; the baffles stop 1.3 mm above the panel. The panel backs sit 1.2 mm inside the neighbouring panel edges.
 
@@ -41,14 +41,14 @@ The USB-C socket and the SS12F15 switch sit on a flat pad along the middle of th
 - every outer wall (surfaces on the outside of the cube or on a mitre) and every mitre wall is at least **1.3 mm** thick, measured to the nearly parallel face behind it;
 - every feature is at least **0.8 mm** thick, counting wedges up to 45°.
 
-The thinnest outer or mitre wall is 1.37 mm (beside the port pockets). The thinnest feature is 0.99 mm on the 65 mm cube and 0.88 mm on the 80 mm cube; the pocket lip of the fit-test slice is 0.85 mm.
+The thinnest outer or mitre wall is 1.37 mm (beside the port pockets). The thinnest feature is 0.98 mm on the 65 mm cube and 0.88 mm on the 80 mm cube; the pocket lip of the fit-test slice is 0.85 mm.
 
 | Dimension | 65x65 | 80x80 |
 |---|---|---|
 | Skin, rounded edges and mitre walls | 1.4 | 1.4 |
 | Baffles | 1.3 | 1.3 |
 | LED to baffle (centred grid) | 0.91 | 1.85 |
-| Top of the LEDs to the skin | 6.0 | 6.0 |
+| Top of the LEDs to the skin | 6.2 | 6.2 |
 | Panel back to the neighbouring panel edge | 1.2 | 1.2 |
 | Clamp ring on the panel margin | 0.6 | 0.6 |
 | Edge radius | 4 | 4 |
@@ -90,11 +90,11 @@ It is built like the cube: a folded plate of constant thickness (deck, walls and
 
 | | 65x65 | 80x80 |
 |---|---|---|
-| Height | 16.1 mm | 18.7 mm |
-| Across the top (inradius) | 15.7 mm | 18.1 mm |
-| Across the bottom (inradius) | 30.3 mm | 35.3 mm |
+| Height | 16.2 mm | 18.7 mm |
+| Across the top (inradius) | 15.8 mm | 18.2 mm |
+| Across the bottom (inradius) | 30.5 mm | 35.4 mm |
 | Cube's lowest point above the table | 4 mm | 4 mm |
-| Resin | 13.5 cm³ | 18.0 cm³ |
+| Resin | 13.6 cm³ | 18.1 cm³ |
 
 With the bottom back right corner down, the front face and the USB-C / switch edge stay free and the port edge sits at mid-height, so the cable leaves sideways. The viewer's **Stand** button sets the cube on it. `check_fit.py` checks that the stand clears the cube, the USB-C socket and the switch, that the cube seats in the socket, and the stand's walls.
 

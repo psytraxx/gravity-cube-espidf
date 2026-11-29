@@ -71,7 +71,7 @@ MIN_PART = 0.8  # every other feature must be at least this
 # sqrt(2) * PANEL_GAP = 1.7 mm wide.
 PANEL_GAP = 1.2
 RELIEF = 1.3  # baffles stop this far above the PCB (clears the capacitors)
-GRID_DEPTH = 7.6  # PCB front to the back of the skin: 6.0 mm from the LED tops, so the pixels spread
+GRID_DEPTH = 7.82  # PCB front to the back of the skin: 6.2 mm from the LED tops, so the pixels spread
 CLAMP_RING = 0.6  # ring that rests on the panel margin
 LIP_MIN = 0.85  # the pocket lip is cut off where it would be thinner than this
 
@@ -79,7 +79,7 @@ Z_BACK = HMAX + PANEL_GAP  # back of the panel stack
 Z_PCB = Z_BACK + PCB_T  # front of the panel (LED side)
 Z_GRID = Z_PCB + RELIEF  # bottom of the baffles
 Z_SKIN = Z_PCB + GRID_DEPTH  # back of the skin
-OUTER = Z_SKIN + SKIN  # front face: 44.8 / 51.8 -> 89.6 / 103.6 mm cube
+OUTER = Z_SKIN + SKIN  # front face: 45.02 / 52.02 -> 90.04 / 104.04 mm cube
 Z_LIP = max(Z_BACK, HMAX + FIT + LIP_MIN)  # back edge of each face (bottom of the pocket lip)
 MITRE_OFF = MITRE_T * SQ2  # inner face of the mitre wall: |x| = z - MITRE_OFF
 EDGE_R = 4.0  # radius of the twelve rounded edges; the corners are spherical
@@ -87,14 +87,14 @@ EDGE_R = 4.0  # radius of the twelve rounded edges; the corners are spherical
 # BEVEL_S deep (measured square to it, from the sharp edge) into the rounding, over |x| <= PAD_X.
 BEVEL_S = 2.5
 FACET_D = OUTER * SQ2 - BEVEL_S  # pad distance from the centre
-W_SKIN = Z_SKIN - MITRE_OFF  # half the lit width at the skin (41.4 / 48.4)
+W_SKIN = Z_SKIN - MITRE_OFF  # half the lit width at the skin (41.6 / 48.6)
 BIG = OUTER + 20
 
 # Along the port edge the outer row of cells in PORT_COLS is kept narrow so
 # the solid material around the USB-C socket and the switch stays clear of it.
 PORT_COLS = (1, 2, 3, 4, 5, 6) if PROFILE == "65x65" else (2, 3, 4, 5)  # the parts span ~37 mm
 PORT_BOTTOM = H - PITCH / 2 + 2.5 + 0.8  # outer side of those cells beside the LEDs (0.8 clear of the LED body)
-PORT_EDGE = OUTER - 10.0  # ... and at the skin (34.8 / 41.8)
+PORT_EDGE = OUTER - 10.0  # ... and at the skin (35 / 42)
 
 # ---------------------------------------------------------------- USB-C + switch (cube coordinates; front = +Z, bottom = -Y)
 # A snap-in USB-C socket and an SS12F15 slide switch sit on a flat pad cut into the rounded bottom front edge
@@ -526,11 +526,12 @@ def _plinth(in_r, z0, z1, r, z_foot):
     for n in _side_normals():
         for z in (z0 - 5.0, z1 - r):
             v = -n * 2 * rho(z)  # vertices sit opposite the sides
-            sloped.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
+            sloped.append(Manifold.sphere(r, 3 * SEG).translate([v[0], v[1], z]))
         v = -n * 2 * (rho(z_foot) + r * (k - 1))  # the upright band touches the sloped sides at z_foot
         for z in (z0 - 5.0, z1 + 5.0):
-            upright.append(Manifold.sphere(r, 2 * SEG).translate([v[0], v[1], z]))
-    return Manifold.batch_hull(sloped) ^ Manifold.batch_hull(upright) ^ box(-300, 300, -300, 300, z0, z1)
+            upright.append(Manifold.sphere(r, 3 * SEG).translate([v[0], v[1], z]))
+    # only the bottom is trimmed: the spheres already end at z1, and a cut there would lie on the top face
+    return Manifold.batch_hull(sloped) ^ Manifold.batch_hull(upright) ^ box(-300, 300, -300, 300, z0, z1 + 1.0)
 
 
 def _wall_in(z):
