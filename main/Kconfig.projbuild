@@ -116,4 +116,49 @@ config CUBE_OTA_TOKEN
 
 endmenu
 
+menu "Cube link (ESP-NOW)"
+
+config CUBE_LINK
+    bool "Link with other cubes"
+    default y
+    help
+        Broadcast double taps over ESP-NOW and take them up from other
+        cubes, so every cube in range changes colour together. Needs the
+        radio: with no Wi-Fi SSID set, the radio still runs, on the
+        channel below.
+
+config CUBE_LINK_CHANNEL
+    int "Channel without Wi-Fi"
+    default 1
+    range 1 13
+    depends on CUBE_LINK
+    help
+        Wi-Fi channel for the link when no Wi-Fi SSID is set. Cubes on a
+        Wi-Fi network use the network's channel instead, so linked cubes
+        must either join the same network or all have no SSID and the same
+        channel here.
+
+config CUBE_LINK_RSSI_1M
+    int "Signal strength at 1 m (dBm)"
+    default -50
+    range -100 0
+    depends on CUBE_LINK
+    help
+        Starting point for the distance estimate: the RSSI one cube
+        receives from another 1 m away. Knocking two cubes together and
+        leaving them touching for a few seconds measures it; the monitor
+        logs the result, which can go here to keep it across restarts.
+
+config CUBE_LINK_PATH_LOSS
+    int "Path loss exponent (x10)"
+    default 25
+    range 15 50
+    depends on CUBE_LINK
+    help
+        How fast the signal falls with distance, times ten: 20 in free
+        space, 25 to 35 indoors. Each doubling of the distance costs
+        3 dB times this value / 10.
+
+endmenu
+
 endmenu
