@@ -1,8 +1,4 @@
-# CLAUDE.md
-
-Project guidance for Claude Code working in this repository.
-
-## What this is
+# gravity-cube-espidf
 
 ESP-IDF 6.1 firmware in C for an 8x8x8 WS2812 LED cube on an ESP32-S3
 (ESP32-S3 SuperMini) with a BMI160 IMU. README.md describes the
@@ -32,7 +28,5 @@ free of warnings too.
 
 ## House style
 
-- Document the status quo: README and comments describe the design as it
-  is now, not how it got here. The same goes for commit messages.
 - Physics constants are per step, at the step period in menuconfig.
 - Mermaid for diagrams, not ASCII art.
