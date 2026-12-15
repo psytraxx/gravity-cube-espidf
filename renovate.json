@@ -2,5 +2,41 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "customDatasources": {
+    "esp-components": {
+      "defaultRegistryUrlTemplate": "https://components.espressif.com/api/components/{{packageName}}",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": [versions[yanked_at = null].{\"version\": version, \"releaseTimestamp\": created_at}]}"
+      ]
+    }
+  },
+  "customManagers": [
+    {
+      "description": "Track the ESP-IDF range in the component manifest. pep440 is the versioning that reads comma-separated ranges.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^main/idf_component\\.yml$/"
+      ],
+      "matchStrings": [
+        "\\n\\s+idf:\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "espressif/esp-idf",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "pep440"
+    },
+    {
+      "description": "Track ESP Component Registry dependencies. Only the version after the caret is matched, so every release gets a PR. Renovate cannot refresh dependencies.lock: run idf.py build on the branch and commit the result.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^main/idf_component\\.yml$/"
+      ],
+      "matchStrings": [
+        "\\n\\s+(?<depName>[\\w-]+/[\\w-]+):\\s*\"\\^?(?<currentValue>\\d[^\"]*)\""
+      ],
+      "datasourceTemplate": "custom.esp-components",
+      "versioningTemplate": "npm"
+    }
   ]
 }
