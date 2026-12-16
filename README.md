@@ -21,7 +21,7 @@ a port of the fluid solver in
 | 330 Ω resistor | In series with the data line, at the first panel |
 | 1500 µF capacitor | Across 5 V and GND at the first panel (10 V or more), against the inrush when the LEDs switch |
 | 1N5819 Schottky diode | From the 5 V supply to the SuperMini's 5V pin, so USB cannot feed the LEDs or the supply |
-| INMP441 breakout | I2S microphone, 1.8–3.3 V; wired, but the firmware does not read it |
+| INMP441 breakout | I2S microphone, 1.8–3.3 V; only read by the [microphone test](#microphone-test) |
 | 5 V supply | Sized for the LEDs; the firmware keeps them dim (one channel at 60/255 or less) |
 
 ## Wiring
@@ -98,7 +98,8 @@ up to 10 MHz). The pins are settable in menuconfig.
 | SD | GPIO 7 (I2S data) |
 | L/R | GND (left channel) |
 
-The firmware does not read the microphone. The ESP32-S3 routes I2S to any
+The fluid does not use the microphone; the
+[microphone test](#microphone-test) checks its wiring. The ESP32-S3 routes I2S to any
 GPIO, so these pins are just free ones next to each other on the header,
 clear of the strapping pins.
 
@@ -142,6 +143,31 @@ panel beside it, so along each seam the two strips swap colours. A wrong
 centre colour means a panel on the wrong face; edge colours on the wrong
 sides mean a panel turned or flipped. The monitor logs the colour table
 at startup. Turn the option off again for the fluid.
+
+### Microphone test
+
+To check the INMP441's wiring, turn on *Microphone test instead of the
+fluid* in menuconfig. The LEDs stay dark and the monitor logs the sound
+level of both I2S channels five times a second, in dB below full scale:
+
+```
+Mic: left  -62 dB, right -140 dB: data on the left channel, clap: the level should jump
+```
+
+Clap or talk next to the microphone: the left level should jump. -140 dB
+means no signal at all, which is normal on the right.
+
+| Log says | Check |
+|---|---|
+| data on the left channel | If the level does not follow the sound: loose SCK, WS or SD, or SCK and WS swapped |
+| data on the right channel only | L/R belongs at GND |
+| line stays low | VDD, GND, SCK, WS and SD: one is open, or SD is shorted to GND |
+| line stays high | SD shorted to 3V3 |
+| the same value over and over | SCK and WS |
+
+Turn the option off again for the fluid.
+
+### Normal operation
 
 Keep the cube still for the first second after power on: the gyro
 calibrates its zero offset then.
@@ -209,6 +235,8 @@ Without a token, anyone on the network can reflash the cube.
 | Panel wiring | Rows | Rows or zigzag columns, see [LEDs](#leds) |
 | Physics step period | 18 ms | The physics constants are per step; a fluid step takes ~17 ms, so 18 ms (55 fps) is the shortest it keeps up with |
 | Assembly pattern | off | A still pattern instead of the fluid, for putting the panels in, see [Assembly pattern](#assembly-pattern) |
+| Microphone test | off | Logs the microphone's level instead of running the fluid, see [Microphone test](#microphone-test) |
+| Microphone SCK, WS, SD | 5, 6, 7 | Only shown with the microphone test on |
 | Tap threshold | 1000 mg | In 125 mg steps. Raise it if sloshing changes the colour, lower it if taps are missed |
 | IMU SPI pins | 11, 13, 12, 10 | MOSI, MISO, SCLK, CS |
 | IMU INT1 GPIO | 9 | Double-tap interrupt |

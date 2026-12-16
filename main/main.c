@@ -18,7 +18,9 @@
 #include "freertos/task.h"
 #include "motion.h"
 #include "bmi160.h"
+#include "inmp441.h"
 #include "link.h"
+#include "mic_level.h"
 #include "ota.h"
 #include "panel.h"
 #include "proximity.h"
@@ -154,6 +156,38 @@ static void assembly_pattern(void)
 }
 #endif
 
+#if CONFIG_CUBE_MIC_TEST
+/* Samples behind each line of the log: five lines a second. */
+#define MIC_BLOCK  128
+#define MIC_BLOCKS (INMP441_RATE_HZ / 5 / MIC_BLOCK)
+
+/* Log the microphone's level for good. The image counts as working once
+ * the test runs, so updates over Wi-Fi keep it, whatever the wiring. */
+static void mic_test(void)
+{
+    ESP_LOGI(TAG, "Microphone test: SCK GPIO %d, WS GPIO %d, SD GPIO %d", CONFIG_CUBE_MIC_SCK,
+             CONFIG_CUBE_MIC_WS, CONFIG_CUBE_MIC_SD);
+    ESP_ERROR_CHECK(inmp441_init(CONFIG_CUBE_MIC_SCK, CONFIG_CUBE_MIC_WS, CONFIG_CUBE_MIC_SD));
+    ota_app_ok();
+
+    static int32_t slots[MIC_BLOCK * 2];
+    for (;;) {
+        mic_level_t level;
+        mic_level_init(&level);
+        for (int i = 0; i < MIC_BLOCKS; i++) {
+            const esp_err_t err = inmp441_read(slots, MIC_BLOCK);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Microphone read failed: %s", esp_err_to_name(err));
+                continue;
+            }
+            mic_level_add(&level, slots, MIC_BLOCK);
+        }
+        ESP_LOGI(TAG, "Mic: left %4.0f dB, right %4.0f dB: %s", mic_slot_db(&level.left),
+                 mic_slot_db(&level.right), mic_verdict_text(mic_level_verdict(&level)));
+    }
+}
+#endif
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "Gravity cube, %dx%dx%d", CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
@@ -172,6 +206,8 @@ void app_main(void)
 
 #if CONFIG_CUBE_ASSEMBLY_PATTERN
     assembly_pattern();
+#elif CONFIG_CUBE_MIC_TEST
+    mic_test();
 #endif
 
     /* Calibrates the gyro, so the cube should be still. */
