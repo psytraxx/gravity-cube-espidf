@@ -10,7 +10,7 @@ dependencies:
       type: service
     version: 3.1.1
   espressif/mdns:
-    component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
+    component_hash: b45092fd24df8389889e42e2c23aa9490bd4edf763cf912f3db8a4047733da4d
     dependencies:
     - name: idf
       require: private
@@ -18,15 +18,15 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.15.1
+    version: 1.16.0
   idf:
     source:
       type: idf
-    version: 6.1.0
+    version: 6.1.1
 direct_dependencies:
 - espressif/led_strip
 - espressif/mdns
 - idf
-manifest_hash: 11738a4bb54bd2137bbc01178c15c429c3ef6d65404013ea359a51023221fe15
+manifest_hash: a8aac6702e91f438e46ed2fb13a4ca7341dc6dc3d34087cdfec9ab9b6a3c6c0e
 target: esp32s3
 version: 3.0.0
