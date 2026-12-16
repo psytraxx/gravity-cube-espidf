@@ -130,6 +130,6 @@
     <path d="M260 0 H284" stroke="#1565c0" stroke-width="2.5"/><text x="290" y="4">LED data</text>
     <path d="M370 0 H394" stroke="#6a1b9a" stroke-width="2.5"/><text x="400" y="4">IMU SPI</text>
     <path d="M720 0 H744" stroke="#00838f" stroke-width="2.5"/><text x="750" y="4">IMU INT1</text>
-    <path d="M470 0 H494" stroke="#2e7d32" stroke-width="2.5"/><text x="500" y="4">Mic I2S (not read by the firmware)</text>
+    <path d="M470 0 H494" stroke="#2e7d32" stroke-width="2.5"/><text x="500" y="4">Mic I2S (microphone test only)</text>
   </g>
 </svg>

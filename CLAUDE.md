@@ -10,8 +10,8 @@ hardware, wiring and design.
   frames, panel map and the fluid's picture on it, motion filter, IMU
   decoding and batching). It must not include
   ESP-IDF or `sdkconfig.h` headers, so it builds on the host.
-- `main/*.c` are the ESP-IDF parts: main loop, BMI160 driver, WS2812
-  driver. Pins and options come from `main/Kconfig.projbuild`.
+- `main/*.c` are the ESP-IDF parts: main loop, BMI160, INMP441 and WS2812
+  drivers. Pins and options come from `main/Kconfig.projbuild`.
 - `test/host/` has Unity tests for `main/core`; every `test_*.c` there is
   one test binary.
 

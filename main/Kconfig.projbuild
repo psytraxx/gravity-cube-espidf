@@ -52,6 +52,31 @@ config CUBE_ASSEMBLY_PATTERN
         wrong centre colour means a panel in the wrong place, edge
         colours on the wrong sides a panel turned or flipped.
 
+config CUBE_MIC_TEST
+    bool "Microphone test instead of the fluid"
+    default n
+    depends on !CUBE_ASSEMBLY_PATTERN
+    help
+        For checking the INMP441's wiring: log the microphone's sound
+        level five times a second, with a hint on which wire to check if
+        no data comes in. The LEDs stay dark. The fluid does not use the
+        microphone.
+
+config CUBE_MIC_SCK
+    int "Microphone SCK GPIO"
+    default 5
+    depends on CUBE_MIC_TEST
+
+config CUBE_MIC_WS
+    int "Microphone WS GPIO"
+    default 6
+    depends on CUBE_MIC_TEST
+
+config CUBE_MIC_SD
+    int "Microphone SD GPIO"
+    default 7
+    depends on CUBE_MIC_TEST
+
 config CUBE_TAP_THRESHOLD_MG
     int "Tap threshold (mg)"
     default 1000
