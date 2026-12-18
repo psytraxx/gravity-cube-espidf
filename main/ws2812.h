@@ -9,6 +9,6 @@
 esp_err_t ws2812_init(int gpio);
 
 /* Send a frame and wait until it is out (about 11.5 ms for 384 LEDs).
- * An unchanged frame is skipped, so a settled cube keeps the data line
- * quiet. */
+ * An unchanged frame only goes out once a second: a settled cube keeps the
+ * data line mostly quiet, and LEDs powered up late still catch up. */
 esp_err_t ws2812_show(const frame_t *frame);

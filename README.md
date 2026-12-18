@@ -123,7 +123,8 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 To check that every panel sits on its face the right way round while
 putting the cube together, turn on *Assembly pattern instead of the
-fluid* in menuconfig. The cube then shows a still pattern for good:
+fluid* in menuconfig. The cube then shows a still pattern for good,
+re-sent once a second so panels light up as you plug them in:
 
 - The 4x4 centre of each panel glows in that panel's own colour.
 - Each edge strip (corners dark) glows in the colour of the panel on the
@@ -268,8 +269,8 @@ flowchart LR
 step and builds the frame. **Core 1** sends frames to the LEDs with
 Espressif's [led_strip](https://components.espressif.com/components/espressif/led_strip)
 component over RMT (~11.5 ms for 384 LEDs); the two overlap, and core 0 only waits if core 1
-is still sending. Unchanged frames are not re-sent, so a settled cube
-keeps the data line quiet.
+is still sending. An unchanged frame is re-sent once a second, so a settled
+cube keeps the data line mostly quiet and LEDs powered up late still catch up.
 
 **IMU.** The BMI160 samples accelerometer (±4 g) and gyro (±1000 °/s)
 at 200 Hz into its FIFO, in headerless 12-byte frames. Each frame uses the mean acceleration and the
