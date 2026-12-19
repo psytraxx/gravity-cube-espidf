@@ -27,11 +27,6 @@ bool link_decode(const uint8_t *buf, size_t len, link_msg_t *m)
             return false;
         }
         break;
-    case LINK_BEACON:
-        if (value & ~(LINK_MOVING | LINK_BUMP)) {
-            return false;
-        }
-        break;
     default:
         return false;
     }

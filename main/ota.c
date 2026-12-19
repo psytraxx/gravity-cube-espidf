@@ -1,5 +1,7 @@
 #include "ota.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_app_desc.h"
@@ -13,6 +15,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "link.h"
 #include "mdns.h"
@@ -36,6 +39,16 @@ static const char *TAG = "ota";
 
 #define GOT_IP BIT0
 #define APP_OK BIT1
+
+/* Log kept for GET /: the first LOG_BOOT bytes since startup stay, the
+ * rest holds the latest lines and wraps round. */
+#define LOG_SIZE 8192
+#define LOG_BOOT 3072
+
+static char s_log[LOG_SIZE];
+static size_t s_log_pos;
+static bool s_log_wrapped;
+static SemaphoreHandle_t s_log_lock;
 
 static EventGroupHandle_t s_events;
 static esp_timer_handle_t s_reconnect_timer;
@@ -138,7 +151,27 @@ static void mdns_init_cube(void)
     ESP_ERROR_CHECK(mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0));
 }
 
-/* With a token set, requests need "Authorization: Bearer <token>". */
+/* Keeps every log line besides printing it. */
+static int log_line(const char *format, va_list args)
+{
+    static char line[256];
+    va_list copy;
+    va_copy(copy, args);
+    xSemaphoreTake(s_log_lock, portMAX_DELAY);
+    vsnprintf(line, sizeof(line), format, copy);
+    for (const char *c = line; *c; c++) {
+        s_log[s_log_pos++] = *c;
+        if (s_log_pos == LOG_SIZE) {
+            s_log_pos = LOG_BOOT;
+            s_log_wrapped = true;
+        }
+    }
+    xSemaphoreGive(s_log_lock);
+    va_end(copy);
+    return vprintf(format, args);
+}
+
+/* With a token set, updates need "Authorization: Bearer <token>". */
 static bool authorized(httpd_req_t *req)
 {
     static const char expected[] = "Bearer " CONFIG_CUBE_OTA_TOKEN;
@@ -150,13 +183,35 @@ static bool authorized(httpd_req_t *req)
            strcmp(header, expected) == 0;
 }
 
+/* The running version, then the log. */
 static esp_err_t get_status(httpd_req_t *req)
 {
     const esp_app_desc_t *app = esp_app_get_description();
-    char body[128];
-    snprintf(body, sizeof(body), "%s %s, running from %s\n", app->project_name, app->version,
+    char status[128];
+    snprintf(status, sizeof(status), "%s %s, running from %s\n\n", app->project_name, app->version,
              esp_ota_get_running_partition()->label);
-    return httpd_resp_sendstr(req, body);
+
+    /* Sent from a copy, so a slow client does not hold up the main loop. */
+    static char copy[LOG_SIZE];
+    xSemaphoreTake(s_log_lock, portMAX_DELAY);
+    memcpy(copy, s_log, sizeof(copy));
+    const size_t pos = s_log_pos;
+    const bool wrapped = s_log_wrapped;
+    xSemaphoreGive(s_log_lock);
+
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_sendstr_chunk(req, status);
+    if (wrapped) {
+        httpd_resp_send_chunk(req, copy, LOG_BOOT);
+        httpd_resp_sendstr_chunk(req, "\n[...]\n");
+        httpd_resp_send_chunk(req, copy + pos, LOG_SIZE - pos);
+        if (pos > LOG_BOOT) {
+            httpd_resp_send_chunk(req, copy + LOG_BOOT, pos - LOG_BOOT);
+        }
+    } else if (pos > 0) {
+        httpd_resp_send_chunk(req, copy, pos);
+    }
+    return httpd_resp_send_chunk(req, NULL, 0);
 }
 
 /* The body is the app image, build/gravity-cube.bin. */
@@ -270,6 +325,8 @@ static void net_task(void *arg)
 
 void ota_start(void)
 {
+    s_log_lock = xSemaphoreCreateMutex();
+    esp_log_set_vprintf(log_line);
     s_events = xEventGroupCreate();
     xTaskCreatePinnedToCore(net_task, "net", 4096, NULL, 4, NULL, NET_CORE);
 }
