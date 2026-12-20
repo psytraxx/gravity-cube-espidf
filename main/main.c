@@ -117,7 +117,6 @@ static void pack_milli(int16_t out[3], vec3_t v)
     out[2] = milli(v.z);
 }
 
-#if CONFIG_CUBE_PORTAL
 /* The knock that opens a portal rebounds, which can look like a double tap;
  * ignore those for this long. */
 #define PORTAL_TAP_GUARD_MS 500
@@ -274,7 +273,6 @@ static void portal_log(const fluid_t *fluid, uint32_t loops)
         ESP_LOGI(TAG, "Portal: %d particles, %d guests", fluid->n, fluid_guest_count(fluid));
     }
 }
-#endif
 
 #if CONFIG_CUBE_ASSEMBLY_PATTERN
 /* Show the assembly pattern for good. The image counts as working once
@@ -375,9 +373,7 @@ void app_main(void)
     motion_filter_t motion;
     motion_filter_init(&motion, MOTION_SMOOTHING, MOTION_GAIN);
 
-#if CONFIG_CUBE_PORTAL
     portal_start();
-#endif
 
     static imu_sample_t samples[MAX_SAMPLES];
     static frame_t frame;
@@ -400,11 +396,9 @@ void app_main(void)
         }
         bool double_tap = have_imu && bmi160_double_tap();
         s_frame.flags |= double_tap ? TELEMETRY_DOUBLE_TAP : 0;
-#if CONFIG_CUBE_PORTAL
         if (double_tap && portal_double_tap()) {
             double_tap = false;
         }
-#endif
         if (double_tap) {
             /* At least 60 degrees from the last hue, so the change shows. */
             hue = (hue + 60 + esp_random() % 241) % 360;
@@ -422,23 +416,16 @@ void app_main(void)
             have_imu = false;
         }
         imu_batch(&imu, samples, n, BMI160_SAMPLE_MS / 1000.0f);
-#if CONFIG_CUBE_PORTAL
         /* Until the filter has its first reading, gravity is unknown. */
         if (motion.primed) {
             portal_find_knock(samples, n, motion.gravity, &fluid);
             portal_find_motion(samples, n, motion.gravity, &imu);
         }
-#endif
         s_main_at = AT_LINK;
         static link_event_t e;
         while (link_poll(&e)) {
-#if CONFIG_CUBE_PORTAL
             if (e.type != LINK_HUE) {
                 portal_event(&e, &fluid, &hue);
-                continue;
-            }
-#endif
-            if (e.type != LINK_HUE) {
                 continue;
             }
             hue = e.value;
@@ -449,18 +436,14 @@ void app_main(void)
         s_main_at = AT_PHYSICS;
         fluid_set_rotation(&fluid, imu.rotation);
         const vec3_t accel = motion_filter_apply(&motion, imu.accel, imu.rotation);
-#if CONFIG_CUBE_PORTAL
         portal_update(&s_portal, &fluid, motion.gravity, now_ms());
-#endif
         fluid_step(&fluid, accel);
-#if CONFIG_CUBE_PORTAL
         s_main_at = AT_SEND;
         static uint8_t packet[PORTAL_PACKET_MAX];
         const size_t len = portal_send(&s_portal, &fluid, hue, packet);
         if (len > 0) {
             link_send_portal(s_portal.peer, packet, len);
         }
-#endif
         const int64_t physics_us = esp_timer_get_time() - start;
 
         view_frame(&fluid, hue, &frame);
@@ -480,13 +463,9 @@ void app_main(void)
         s_frame.physics_us = (uint16_t)physics_us;
         s_frame.frame_us = (uint16_t)frame_us;
         s_frame.hue = (uint16_t)hue;
-#if CONFIG_CUBE_PORTAL
         portal_telemetry(&fluid);
-#endif
         telemetry_add(&s_frame);
-#if CONFIG_CUBE_PORTAL
         portal_log(&fluid, loops);
-#endif
         if (loops % LOG_EVERY == 0) {
             ESP_LOGI(TAG,
                      "Loop %lu: accel (%.2f, %.2f, %.2f) |%.2f| g, gyro (%.2f, %.2f, %.2f) rad/s, "

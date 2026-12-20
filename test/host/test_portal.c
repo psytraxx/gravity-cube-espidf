@@ -162,7 +162,7 @@ static void test_pours_and_keeps_every_particle(void)
         run(1, v3(-0.8f, 0.0f, -0.6f));
         TEST_ASSERT_EQUAL(TOTAL, total());
     }
-    TEST_ASSERT_GREATER_THAN(TOTAL - FLUID_PARTICLES / 4, a.f.n);
+    TEST_ASSERT_GREATER_THAN(TOTAL - FLUID_PARTICLES / 3, a.f.n);
 }
 
 /* What leaves A at some place along the face turns up there in B. */

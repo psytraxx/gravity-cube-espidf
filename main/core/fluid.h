@@ -42,6 +42,14 @@
 /* Particles that can wait in `out`; once it is full the face is a wall. */
 #define FLUID_OUT_MAX 96
 
+/* A cell with fluid, for the pressure solve (fluid.c). */
+typedef struct {
+    uint16_t x0, y0, z0; /* its -x, -y and -z faces */
+    uint8_t faces;       /* the faces the solve may change */
+    float inv_open;      /* 1 / their number */
+    float outflow;       /* spreads the cell out if packed */
+} solve_cell_t;
+
 typedef struct {
     particle_t p[FLUID_CAPACITY];
     int n;
@@ -66,6 +74,7 @@ typedef struct {
     float tint[FLUID_CELLS];
     float guests[FLUID_CELLS]; /* the part of the density that is guests */
     uint8_t count[FLUID_CELLS];
+    solve_cell_t solve[FLUID_CELLS];
     bool lit[FLUID_CELLS];
     /* Particles per cell as linked lists, for pushing them apart: first
      * particle per cell, next in the same cell; UINT16_MAX ends a list. */
