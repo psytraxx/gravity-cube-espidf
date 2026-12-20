@@ -39,6 +39,13 @@
 #define LIGHT_ON  1.2f
 #define LIGHT_OFF 0.4f
 
+/* A cell along a face has room for more fluid below this density. */
+#define FREE_BELOW 1.0f
+
+/* Speed of guests towards the open face while sorting, in cells per step:
+ * across the cube in about half a second. */
+#define SORT_SPEED 0.25f
+
 #define NONE UINT16_MAX
 
 /* The 13 neighbouring cells "after" a cell (in z, then y, then x order).
@@ -138,21 +145,73 @@ static void cell_stencil(vec3_t pos, stencil_t *s)
     stencil(pos, offset, size, s);
 }
 
-/* Keep a particle off the walls; a wall stops motion into it. */
-static void collide_walls(particle_t *p)
+/* The open face's cell in front of a position. */
+static uint64_t face_cell(int face, vec3_t pos)
+{
+    const int a = face / 2;
+    const int u = cell_of(axis(pos, a == 0 ? 1 : 0));
+    const int v = cell_of(axis(pos, a == 2 ? 1 : 2));
+    return FLUID_FACE_CELL(u, v);
+}
+
+/* Whether a particle may leave through the open face where it is. */
+static bool may_leave(const fluid_t *f, const particle_t *p)
+{
+    if (f->face == FLUID_NO_FACE || f->n_out == FLUID_OUT_MAX) {
+        return false;
+    }
+    return f->sort ? p->guest : (f->open & face_cell(f->face, p->pos)) != 0;
+}
+
+/* Keep a particle off the walls; a wall stops motion into it. The face
+ * `except` is no wall. */
+static void collide_walls(particle_t *p, int except)
 {
     for (int a = 0; a < 3; a++) {
         const float v = axis(p->pos, a);
         if (v < PARTICLE_RADIUS) {
+            if (except == 2 * a) {
+                continue;
+            }
             set_axis(&p->pos, a, PARTICLE_RADIUS);
             if (axis(p->vel, a) < 0.0f) {
                 set_axis(&p->vel, a, 0.0f);
             }
         } else if (v > N - PARTICLE_RADIUS) {
+            if (except == 2 * a + 1) {
+                continue;
+            }
             set_axis(&p->pos, a, N - PARTICLE_RADIUS);
             if (axis(p->vel, a) > 0.0f) {
                 set_axis(&p->vel, a, 0.0f);
             }
+        }
+    }
+}
+
+static void collide(const fluid_t *f, particle_t *p)
+{
+    collide_walls(p, may_leave(f, p) ? f->face : FLUID_NO_FACE);
+}
+
+/* Move the particles beyond the open face to `out`. */
+static void take_leavers(fluid_t *f)
+{
+    if (f->face == FLUID_NO_FACE) {
+        return;
+    }
+    const int a = f->face / 2;
+    const bool far = f->face & 1;
+    for (int i = 0; i < f->n; i++) {
+        const float v = axis(f->p[i].pos, a);
+        if (far ? v < N : v > 0.0f) {
+            continue;
+        }
+        if (may_leave(f, &f->p[i])) {
+            f->out[f->n_out++] = f->p[i];
+            f->p[i--] = f->p[--f->n];
+        } else {
+            collide_walls(&f->p[i], FLUID_NO_FACE);
         }
     }
 }
@@ -246,7 +305,21 @@ static void push_apart(fluid_t *f)
         }
     }
     for (int i = 0; i < f->n; i++) {
-        collide_walls(&f->p[i]);
+        collide(f, &f->p[i]);
+    }
+}
+
+/* Whether flow may cross cell (u, v) of a face of the cube. While sorting
+ * none does: guests leave one by one, and the rest must stay. */
+static inline bool is_open(const fluid_t *f, int face, int u, int v)
+{
+    return face == f->face && !f->sort && (f->open & FLUID_FACE_CELL(u, v));
+}
+
+static void close_wall(fluid_t *f, int face, int u, int v, int index)
+{
+    if (!is_open(f, face, u, v)) {
+        f->vel[face / 2][index] = 0.0f;
     }
 }
 
@@ -277,22 +350,29 @@ static void particles_to_grid(fluid_t *f)
     }
     for (int j = 0; j < N; j++) {
         for (int k = 0; k < N; k++) {
-            f->vel[0][face_index(0, 0, j, k)] = f->vel[0][face_index(0, N, j, k)] = 0.0f;
-            f->vel[1][face_index(1, j, 0, k)] = f->vel[1][face_index(1, j, N, k)] = 0.0f;
-            f->vel[2][face_index(2, j, k, 0)] = f->vel[2][face_index(2, j, k, N)] = 0.0f;
+            close_wall(f, 0, j, k, face_index(0, 0, j, k));
+            close_wall(f, 1, j, k, face_index(0, N, j, k));
+            close_wall(f, 2, j, k, face_index(1, j, 0, k));
+            close_wall(f, 3, j, k, face_index(1, j, N, k));
+            close_wall(f, 4, j, k, face_index(2, j, k, 0));
+            close_wall(f, 5, j, k, face_index(2, j, k, N));
         }
     }
     memcpy(f->prev, f->vel, sizeof f->prev);
 }
 
 /* Make the flow out of every fluid cell zero (Gauss-Seidel with
- * over-relaxation), against closed walls and an open surface. Cells packed
- * above the rest density get a little outflow, which spreads them out
+ * over-relaxation), against closed walls and an open surface; a portal's
+ * open cells count as surface too. Cells packed above the rest density get a little outflow, which spreads them out
  * again. */
-static void solve_pressure(fluid_t *f)
+static inline __attribute__((always_inline)) void solve(fluid_t *f, bool portal)
 {
     const float rest = (float)FLUID_PARTICLES_PER_CELL;
-    for (int it = 0; it < PRESSURE_ITERATIONS; it++) {
+    /* Holding another cube's fluid too, spend no more time on the solve
+     * than for one cube's. */
+    const int iterations = f->n <= FLUID_PARTICLES ? PRESSURE_ITERATIONS
+                                                   : PRESSURE_ITERATIONS * FLUID_PARTICLES / f->n;
+    for (int it = 0; it < iterations; it++) {
         for (int k = 0; k < N; k++) {
             for (int j = 0; j < N; j++) {
                 for (int i = 0; i < N; i++) {
@@ -303,9 +383,17 @@ static void solve_pressure(fluid_t *f)
                     const int x0 = face_index(0, i, j, k), x1 = face_index(0, i + 1, j, k);
                     const int y0 = face_index(1, i, j, k), y1 = face_index(1, i, j + 1, k);
                     const int z0 = face_index(2, i, j, k), z1 = face_index(2, i, j, k + 1);
-                    const float sx0 = i > 0, sx1 = i < N - 1;
-                    const float sy0 = j > 0, sy1 = j < N - 1;
-                    const float sz0 = k > 0, sz1 = k < N - 1;
+                    float sx0 = i > 0, sx1 = i < N - 1;
+                    float sy0 = j > 0, sy1 = j < N - 1;
+                    float sz0 = k > 0, sz1 = k < N - 1;
+                    if (portal) {
+                        sx0 = sx0 || is_open(f, 0, j, k);
+                        sx1 = sx1 || is_open(f, 1, j, k);
+                        sy0 = sy0 || is_open(f, 2, i, k);
+                        sy1 = sy1 || is_open(f, 3, i, k);
+                        sz0 = sz0 || is_open(f, 4, i, j);
+                        sz1 = sz1 || is_open(f, 5, i, j);
+                    }
                     const int open = (int)(sx0 + sx1 + sy0 + sy1 + sz0 + sz1);
                     float div = f->vel[0][x1] - f->vel[0][x0] + f->vel[1][y1] - f->vel[1][y0] +
                                 f->vel[2][z1] - f->vel[2][z0];
@@ -323,6 +411,17 @@ static void solve_pressure(fluid_t *f)
                 }
             }
         }
+    }
+}
+
+/* Two copies of the solve, so that a cube on its own does not pay for the
+ * portal's checks. */
+static void solve_pressure(fluid_t *f)
+{
+    if (f->face != FLUID_NO_FACE && f->open != 0) {
+        solve(f, true);
+    } else {
+        solve(f, false);
     }
 }
 
@@ -361,6 +460,7 @@ static void update_density(fluid_t *f)
 {
     memset(f->density, 0, sizeof f->density);
     memset(f->tint, 0, sizeof f->tint);
+    memset(f->guests, 0, sizeof f->guests);
     stencil_t s;
     for (int i = 0; i < f->n; i++) {
         const particle_t *p = &f->p[i];
@@ -369,6 +469,9 @@ static void update_density(fluid_t *f)
         for (int c = 0; c < 8; c++) {
             f->density[s.idx[c]] += s.w[c];
             f->tint[s.idx[c]] += s.w[c] * tint;
+        }
+        for (int c = 0; p->guest && c < 8; c++) {
+            f->guests[s.idx[c]] += s.w[c];
         }
     }
     for (int i = 0; i < FLUID_CELLS; i++) {
@@ -382,6 +485,7 @@ static void update_density(fluid_t *f)
 void fluid_init(fluid_t *f)
 {
     memset(f, 0, sizeof *f);
+    f->face = FLUID_NO_FACE;
 }
 
 void fluid_populate(fluid_t *f, int n)
@@ -449,16 +553,56 @@ void fluid_step(fluid_t *f, vec3_t accel)
 
     for (int i = 0; i < f->n; i++) {
         particle_t *p = &f->p[i];
+        if (f->sort && p->guest && f->face != FLUID_NO_FACE) {
+            set_axis(&p->vel, f->face / 2, f->face & 1 ? SORT_SPEED : -SORT_SPEED);
+        }
         p->vel.x = clampf(p->vel.x, -FLUID_MAX_VELOCITY, FLUID_MAX_VELOCITY);
         p->vel.y = clampf(p->vel.y, -FLUID_MAX_VELOCITY, FLUID_MAX_VELOCITY);
         p->vel.z = clampf(p->vel.z, -FLUID_MAX_VELOCITY, FLUID_MAX_VELOCITY);
         p->pos = v3_add(p->pos, p->vel);
-        collide_walls(p);
+        collide(f, p);
     }
     for (int pass = 0; pass < SEPARATION_PASSES; pass++) {
         push_apart(f);
     }
+    take_leavers(f);
     update_density(f);
+}
+
+bool fluid_add(fluid_t *f, particle_t p)
+{
+    if (f->n == FLUID_CAPACITY) {
+        return false;
+    }
+    collide_walls(&p, FLUID_NO_FACE);
+    f->p[f->n++] = p;
+    return true;
+}
+
+uint64_t fluid_free_cells(const fluid_t *f, int face)
+{
+    const int a = face / 2, at = face & 1 ? N - 1 : 0;
+    uint64_t cells = 0;
+    for (int v = 0; v < N; v++) {
+        for (int u = 0; u < N; u++) {
+            const int cell = a == 0   ? cell_index(at, u, v)
+                             : a == 1 ? cell_index(u, at, v)
+                                      : cell_index(u, v, at);
+            if (f->density[cell] < FREE_BELOW) {
+                cells |= FLUID_FACE_CELL(u, v);
+            }
+        }
+    }
+    return cells;
+}
+
+int fluid_guest_count(const fluid_t *f)
+{
+    int n = 0;
+    for (int i = 0; i < f->n; i++) {
+        n += f->p[i].guest;
+    }
+    return n;
 }
 
 bool fluid_lit(const fluid_t *f, cell_t c)
@@ -469,4 +613,10 @@ bool fluid_lit(const fluid_t *f, cell_t c)
 float fluid_tint(const fluid_t *f, cell_t c)
 {
     return f->tint[cell_index(c.x, c.y, c.z)];
+}
+
+bool fluid_is_guest(const fluid_t *f, cell_t c)
+{
+    const int cell = cell_index(c.x, c.y, c.z);
+    return f->face != FLUID_NO_FACE && f->guests[cell] > 0.5f * f->density[cell];
 }

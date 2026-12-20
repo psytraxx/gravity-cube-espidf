@@ -8,8 +8,12 @@
  * firmware updates and the link to other cubes run on core 1 too (ota.c,
  * link.c); core 0 takes their messages each frame. */
 #include "assembly.h"
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_random.h"
+#include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "fluid.h"
 #include "imu.h"
@@ -19,15 +23,47 @@
 #include "motion.h"
 #include "bmi160.h"
 #include "inmp441.h"
+#include "knock.h"
 #include "link.h"
 #include "mic_level.h"
 #include "ota.h"
 #include "panel.h"
+#include "portal.h"
 #include "sdkconfig.h"
+#include "telemetry.h"
 #include "view.h"
 #include "ws2812.h"
 
+#include <string.h>
+
 static const char *TAG = "cube";
+
+/* Where each task is, kept over a restart: if the watchdog steps in, the
+ * next start logs where it hung. */
+typedef enum {
+    AT_START,
+    AT_IMU,
+    AT_LINK,
+    AT_PHYSICS,
+    AT_SEND,
+    AT_FRAME_QUEUE,
+    AT_LOG,
+    AT_SLEEP,
+    AT_LED_WAIT,
+    AT_LED_SEND,
+} place_t;
+static const char *const PLACES[] = {"startup",       "IMU",          "link",    "physics",
+                                     "portal send",   "frame queue",  "logging", "sleep",
+                                     "LEDs, waiting", "LEDs, sending"};
+static RTC_NOINIT_ATTR volatile uint32_t s_main_at, s_led_at;
+
+static const char *place(uint32_t at)
+{
+    return at < sizeof PLACES / sizeof PLACES[0] ? PLACES[at] : "unknown";
+}
+
+/* This frame's record, filled in along the way. */
+static telemetry_t s_frame;
 
 /* Track gravity with the gyro and triple anything else, so shaking the
  * cube sloshes the fluid. */
@@ -38,6 +74,11 @@ static const char *TAG = "cube";
 #define MAX_SAMPLES 48
 
 #define LOG_EVERY 100
+
+/* Frames without a sample until the IMU counts as lost, and between
+ * attempts to start it again. */
+#define IMU_LOST_FRAMES  20
+#define IMU_RETRY_FRAMES 100
 
 /* Frames from core 0 to core 1. One slot. */
 static QueueHandle_t s_frames;
@@ -52,7 +93,9 @@ static void led_task(void *arg)
              xPortGetCoreID());
     static frame_t frame;
     for (;;) {
+        s_led_at = AT_LED_WAIT;
         xQueueReceive(s_frames, &frame, portMAX_DELAY);
+        s_led_at = AT_LED_SEND;
         const int64_t start = esp_timer_get_time();
         const esp_err_t err = ws2812_show(&frame);
         if (err != ESP_OK) {
@@ -61,6 +104,177 @@ static void led_task(void *arg)
         s_led_send_us = esp_timer_get_time() - start;
     }
 }
+
+static int16_t milli(float v)
+{
+    return (int16_t)clampf(1000.0f * v, INT16_MIN, INT16_MAX);
+}
+
+static void pack_milli(int16_t out[3], vec3_t v)
+{
+    out[0] = milli(v.x);
+    out[1] = milli(v.y);
+    out[2] = milli(v.z);
+}
+
+#if CONFIG_CUBE_PORTAL
+/* The knock that opens a portal rebounds, which can look like a double tap;
+ * ignore those for this long. */
+#define PORTAL_TAP_GUARD_MS 500
+
+static portal_t s_portal;
+static knock_t s_knock;
+static int64_t s_opened_ms;
+
+/* Limits on the acceleration besides gravity and the rotation rate: above
+ * the first pair the cube is being moved, below the second it is still.
+ * Either counts until QUIET_FRAMES without a louder sample. */
+#define MOVING_ACCEL_G    0.15f
+#define MOVING_GYRO_RAD_S 0.4f
+#define STILL_ACCEL_G     0.06f
+#define STILL_GYRO_RAD_S  0.08f
+#define QUIET_FRAMES      10
+
+static void portal_find_motion(const imu_sample_t *samples, int n, vec3_t gravity,
+                               const imu_batch_t *mean)
+{
+    static int s_since_moving = QUIET_FRAMES, s_since_stirred;
+    s_since_moving++;
+    s_since_stirred++;
+    for (int i = 0; i < n; i++) {
+        /* By length, so an estimate of gravity that lags does not count. */
+        const float extra = fabsf(v3_len(samples[i].accel) - v3_len(gravity));
+        const float rate = v3_len(samples[i].gyro);
+        if (extra > MOVING_ACCEL_G || rate > MOVING_GYRO_RAD_S) {
+            s_since_moving = 0;
+        }
+        if (extra > STILL_ACCEL_G || rate > STILL_GYRO_RAD_S) {
+            s_since_stirred = 0;
+        }
+    }
+    portal_set_motion(&s_portal, s_since_moving < QUIET_FRAMES, s_since_stirred >= QUIET_FRAMES,
+                      mean->accel, mean->rate);
+}
+
+static int64_t now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+static void portal_start(void)
+{
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+    portal_init(&s_portal, mac);
+    knock_init(&s_knock);
+}
+
+/* A double tap sorts the fluid while a portal is open. False if none is. */
+static bool portal_double_tap(void)
+{
+    if (s_portal.state != PORTAL_OPEN) {
+        return false;
+    }
+    if (!s_portal.sorting && now_ms() - s_opened_ms > PORTAL_TAP_GUARD_MS) {
+        ESP_LOGI(TAG, "Double tap: sorting the fluid back");
+        portal_sort(&s_portal, now_ms());
+    }
+    return true;
+}
+
+static void portal_find_knock(const imu_sample_t *samples, int n, vec3_t gravity,
+                              fluid_t *fluid)
+{
+    vec3_t jolt;
+    if (!knock_update(&s_knock, samples, n, CONFIG_CUBE_KNOCK_THRESHOLD_MG / 1000.0f, &jolt)) {
+        return;
+    }
+    s_frame.flags |= TELEMETRY_KNOCK;
+    pack_milli(s_frame.jolt, jolt);
+    /* The tap engine misses some double taps. Checked before this knock can
+     * open a portal, so the pair that opens one does not sort it. */
+    if (s_knock.pair) {
+        portal_double_tap();
+    }
+    portal_knock_t k;
+    portal_knocked(&s_portal, fluid, jolt, gravity, (uint16_t)esp_random(), now_ms(), &k);
+    int8_t bytes[PORTAL_KNOCK_SIZE];
+    memcpy(bytes, &k, sizeof bytes);
+    link_send_knock(bytes);
+    if (s_portal.state == PORTAL_APART) {
+        ESP_LOGI(TAG, "Knock: jolt (%.2f, %.2f, %.2f) g", jolt.x, jolt.y, jolt.z);
+    }
+}
+
+static void portal_event(const link_event_t *e, fluid_t *fluid, uint32_t *hue)
+{
+    if (e->type == LINK_KNOCK) {
+        s_frame.flags |= TELEMETRY_HEARD;
+        portal_knock_t k;
+        memcpy(&k, e->knock, sizeof k);
+        portal_heard_knock(&s_portal, fluid, e->mac, &k, (uint16_t)esp_random(), now_ms());
+    } else {
+        s_frame.packets++;
+        s_frame.rssi = (int8_t)e->rssi;
+        portal_receive(&s_portal, fluid, e->mac, e->packet, e->len, hue, now_ms());
+    }
+}
+
+static void portal_telemetry(const fluid_t *fluid)
+{
+    const portal_t *p = &s_portal;
+    s_frame.flags |= (p->moving ? TELEMETRY_MOVING : 0) | (p->still ? TELEMETRY_STILL : 0);
+    s_frame.jump = milli(s_knock.jump);
+    s_frame.state = p->state;
+    s_frame.face = -1;
+    if (p->state != PORTAL_APART) {
+        s_frame.flags |= (p->leader ? TELEMETRY_LEADER : 0) | (p->sorting ? TELEMETRY_SORTING : 0);
+        s_frame.face = p->face;
+        s_frame.agree = (int8_t)(100.0f * p->agree);
+        s_frame.open = (uint8_t)__builtin_popcountll(fluid->open);
+        s_frame.batch = (uint8_t)p->batch_n;
+    }
+}
+
+/* Log what changed since the last frame, and the fluid once in a while. */
+static void portal_log(const fluid_t *fluid, uint32_t loops)
+{
+    static portal_state_t s_state = PORTAL_APART;
+    static bool s_sorting;
+    static int s_face = -1, s_turn;
+    if (s_portal.state != s_state) {
+        s_state = s_portal.state;
+        if (s_state == PORTAL_OPEN) {
+            s_opened_ms = now_ms();
+            s_face = -1;
+        } else if (s_state == PORTAL_APART) {
+            ESP_LOGI(TAG, "Portal closed with %d particles, %d of them guests", fluid->n,
+                     fluid_guest_count(fluid));
+        }
+    }
+    if (s_state == PORTAL_OPEN &&
+        (s_portal.face != s_face || s_portal.turn != s_turn)) {
+        /* Where the other cube's axes point in this cube's. */
+        const turn_t *t = &s_portal.to_me;
+        static const char AXES[] = "xyz";
+        ESP_LOGI(TAG,
+                 "Portal %s %s to cube %02x:%02x:%02x; its (x, y, z) is my (%c%c, %c%c, %c%c)",
+                 s_face < 0 ? "open through" : "corrected to", portal_face_name(s_portal.face),
+                 s_portal.peer[3], s_portal.peer[4], s_portal.peer[5], t->sign[0] < 0 ? '-' : '+',
+                 AXES[t->axis[0]], t->sign[1] < 0 ? '-' : '+', AXES[t->axis[1]],
+                 t->sign[2] < 0 ? '-' : '+', AXES[t->axis[2]]);
+        s_face = s_portal.face;
+        s_turn = s_portal.turn;
+    }
+    if (s_sorting && !s_portal.sorting) {
+        ESP_LOGI(TAG, "Sorted: %d particles, %d guests", fluid->n, fluid_guest_count(fluid));
+    }
+    s_sorting = s_portal.sorting;
+    if (s_state != PORTAL_APART && loops % LOG_EVERY == 0) {
+        ESP_LOGI(TAG, "Portal: %d particles, %d guests", fluid->n, fluid_guest_count(fluid));
+    }
+}
+#endif
 
 #if CONFIG_CUBE_ASSEMBLY_PATTERN
 /* Show the assembly pattern for good. The image counts as working once
@@ -125,6 +339,16 @@ void app_main(void)
 
     /* Joins Wi-Fi on core 1 while the rest starts up. */
     ota_start();
+    /* Why the chip started, as esp_reset_reason_t: 1 power on, 3 software,
+     * 4 panic, 5-7 watchdog, 9 brownout. Logged once the log is kept. */
+    ESP_LOGI(TAG, "Reset reason %d", (int)esp_reset_reason());
+    const esp_reset_reason_t reason = esp_reset_reason();
+    if (reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT ||
+        reason == ESP_RST_WDT) {
+        ESP_LOGE(TAG, "Crashed or hung: main loop at %s, LED task at %s", place(s_main_at),
+                 place(s_led_at));
+    }
+    s_main_at = AT_START;
 
     s_frames = xQueueCreate(1, sizeof(frame_t));
     xTaskCreatePinnedToCore(led_task, "leds", 4096, NULL, 5, NULL, 1);
@@ -135,12 +359,12 @@ void app_main(void)
     mic_test();
 #endif
 
-    /* Calibrates the gyro, so the cube should be still. */
-    const bool have_imu = bmi160_init() == ESP_OK;
+    bool have_imu = bmi160_init() == ESP_OK;
     if (!have_imu) {
         ESP_LOGW(TAG, "No BMI160: check the wiring (README.md#wiring). "
                       "Running with gravity towards z == 0, no spin or taps.");
     }
+    int imu_misses = 0;
 
     static fluid_t fluid;
     fluid_init(&fluid);
@@ -151,6 +375,10 @@ void app_main(void)
     motion_filter_t motion;
     motion_filter_init(&motion, MOTION_SMOOTHING, MOTION_GAIN);
 
+#if CONFIG_CUBE_PORTAL
+    portal_start();
+#endif
+
     static imu_sample_t samples[MAX_SAMPLES];
     static frame_t frame;
     /* No IMU (or no new sample): gravity towards z == 0. */
@@ -158,9 +386,26 @@ void app_main(void)
     imu_batch_init(&imu);
     uint32_t loops = 0;
     TickType_t wake = xTaskGetTickCount();
+    /* A main loop that hangs restarts the cube. */
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
     for (;;) {
-        if (have_imu && bmi160_double_tap()) {
+        esp_task_wdt_reset();
+        s_main_at = AT_IMU;
+        memset(&s_frame, 0, sizeof s_frame);
+        if (!have_imu && loops % IMU_RETRY_FRAMES == 0 && bmi160_init() == ESP_OK) {
+            have_imu = true;
+            imu_misses = 0;
+            ESP_LOGI(TAG, "BMI160 is back");
+        }
+        bool double_tap = have_imu && bmi160_double_tap();
+        s_frame.flags |= double_tap ? TELEMETRY_DOUBLE_TAP : 0;
+#if CONFIG_CUBE_PORTAL
+        if (double_tap && portal_double_tap()) {
+            double_tap = false;
+        }
+#endif
+        if (double_tap) {
             /* At least 60 degrees from the last hue, so the change shows. */
             hue = (hue + 60 + esp_random() % 241) % 360;
             ESP_LOGI(TAG, "Double tap: hue %lu", (unsigned long)hue);
@@ -170,26 +415,79 @@ void app_main(void)
         /* Every sample since the last frame: the gyro is integrated over
          * all of them, and their mean is this frame's acceleration. */
         const int n = have_imu ? bmi160_read(samples, MAX_SAMPLES) : 0;
-        if (n < 0) {
-            ESP_LOGW(TAG, "IMU read failed");
+        /* A frame brings three or four samples. */
+        imu_misses = n > 0 ? 0 : imu_misses + 1;
+        if (have_imu && imu_misses == IMU_LOST_FRAMES) {
+            ESP_LOGW(TAG, "BMI160 stopped answering: check its wires");
+            have_imu = false;
         }
         imu_batch(&imu, samples, n, BMI160_SAMPLE_MS / 1000.0f);
-        link_event_t e;
+#if CONFIG_CUBE_PORTAL
+        /* Until the filter has its first reading, gravity is unknown. */
+        if (motion.primed) {
+            portal_find_knock(samples, n, motion.gravity, &fluid);
+            portal_find_motion(samples, n, motion.gravity, &imu);
+        }
+#endif
+        s_main_at = AT_LINK;
+        static link_event_t e;
         while (link_poll(&e)) {
+#if CONFIG_CUBE_PORTAL
+            if (e.type != LINK_HUE) {
+                portal_event(&e, &fluid, &hue);
+                continue;
+            }
+#endif
+            if (e.type != LINK_HUE) {
+                continue;
+            }
             hue = e.value;
             ESP_LOGI(TAG, "Hue %lu from another cube (%d dBm)", (unsigned long)hue, e.rssi);
         }
 
         const int64_t start = esp_timer_get_time();
+        s_main_at = AT_PHYSICS;
         fluid_set_rotation(&fluid, imu.rotation);
-        fluid_step(&fluid, motion_filter_apply(&motion, imu.accel, imu.rotation));
+        const vec3_t accel = motion_filter_apply(&motion, imu.accel, imu.rotation);
+#if CONFIG_CUBE_PORTAL
+        portal_update(&s_portal, &fluid, motion.gravity, now_ms());
+#endif
+        fluid_step(&fluid, accel);
+#if CONFIG_CUBE_PORTAL
+        s_main_at = AT_SEND;
+        static uint8_t packet[PORTAL_PACKET_MAX];
+        const size_t len = portal_send(&s_portal, &fluid, hue, packet);
+        if (len > 0) {
+            link_send_portal(s_portal.peer, packet, len);
+        }
+#endif
         const int64_t physics_us = esp_timer_get_time() - start;
 
         view_frame(&fluid, hue, &frame);
+        s_main_at = AT_FRAME_QUEUE;
         xQueueSend(s_frames, &frame, portMAX_DELAY);
+        s_main_at = AT_LOG;
         const int64_t frame_us = esp_timer_get_time() - start;
 
-        if (++loops % LOG_EVERY == 0) {
+        ++loops;
+        s_frame.ms = (uint32_t)(esp_timer_get_time() / 1000);
+        s_frame.flags |= have_imu ? TELEMETRY_IMU : 0;
+        pack_milli(s_frame.accel, imu.accel);
+        pack_milli(s_frame.gravity, motion.gravity);
+        pack_milli(s_frame.gyro, imu.rate);
+        s_frame.particles = (uint16_t)fluid.n;
+        s_frame.guests = (uint16_t)fluid_guest_count(&fluid);
+        s_frame.physics_us = (uint16_t)physics_us;
+        s_frame.frame_us = (uint16_t)frame_us;
+        s_frame.hue = (uint16_t)hue;
+#if CONFIG_CUBE_PORTAL
+        portal_telemetry(&fluid);
+#endif
+        telemetry_add(&s_frame);
+#if CONFIG_CUBE_PORTAL
+        portal_log(&fluid, loops);
+#endif
+        if (loops % LOG_EVERY == 0) {
             ESP_LOGI(TAG,
                      "Loop %lu: accel (%.2f, %.2f, %.2f) |%.2f| g, gyro (%.2f, %.2f, %.2f) rad/s, "
                      "physics %lld us, frame %lld us, LED send %lld us",
@@ -200,6 +498,7 @@ void app_main(void)
             ota_app_ok();
         }
 
+        s_main_at = AT_SLEEP;
         /* Fixed step rate: the physics constants are per step. If a frame
          * ran over, still give the idle task a tick. */
         if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(CONFIG_CUBE_FRAME_MS)) == pdFALSE) {

@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "imu.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "bmi160";
@@ -69,10 +70,10 @@ static const char *TAG = "bmi160";
 
 #define FIFO_SIZE 1024
 
-/* Gyro readings averaged at startup to measure its zero-rate offset. */
-#define CALIBRATION_SAMPLES 50
+/* Reads of the chip ID, a millisecond apart, before giving up. */
+#define ID_READS 20
 
-static vec3_t s_gyro_bias;
+static gyro_offset_t s_gyro_offset;
 
 /* The chip takes up to 10 MHz; 1 MHz is plenty and forgiving of long
  * wires. */
@@ -155,28 +156,51 @@ static esp_err_t fifo_flush(void)
     return write_reg(REG_CMD, CMD_FIFO_FLUSH);
 }
 
+/* Soft reset, back to SPI, and read the chip ID. Right after the switch to
+ * SPI the first read can still bring 0xFF, so ask until the chip answers:
+ * another reset would only start the switch over. */
+static esp_err_t reset_chip(uint8_t *id)
+{
+    ESP_RETURN_ON_ERROR(select_spi(), TAG, "spi");
+    s_write_gap_us = WRITE_GAP_SUSPEND_US;
+    ESP_RETURN_ON_ERROR(write_reg(REG_CMD, CMD_SOFT_RESET), TAG, "soft reset");
+    vTaskDelay(pdMS_TO_TICKS(10));
+    for (int i = 0; i < ID_READS; i++) {
+        ESP_RETURN_ON_ERROR(select_spi(), TAG, "spi");
+        vTaskDelay(1);
+        ESP_RETURN_ON_ERROR(read_regs(REG_CHIP_ID, id, 1), TAG, "chip id");
+        if (*id == CHIP_ID_BMI160) {
+            break;
+        }
+    }
+    return ESP_OK;
+}
+
 esp_err_t bmi160_init(void)
 {
-    ESP_RETURN_ON_ERROR(bus_init(), TAG, "bus");
-    /* The pull-down holds INT1 low until the chip drives it. */
-    const gpio_config_t int1 = {
-        .pin_bit_mask = 1ULL << CONFIG_CUBE_IMU_INT1,
-        .mode = GPIO_MODE_INPUT,
-        .pull_down_en = GPIO_PULLDOWN_ENABLE,
-    };
-    ESP_RETURN_ON_ERROR(gpio_config(&int1), TAG, "int1 gpio");
-
-    ESP_RETURN_ON_ERROR(select_spi(), TAG, "no answer");
-    s_write_gap_us = WRITE_GAP_SUSPEND_US;
-    ESP_RETURN_ON_ERROR(write_reg(REG_CMD, CMD_SOFT_RESET), TAG, "reset");
-    vTaskDelay(pdMS_TO_TICKS(10));
-    ESP_RETURN_ON_ERROR(select_spi(), TAG, "spi");
+    static bool s_bus_up;
+    if (!s_bus_up) {
+        ESP_RETURN_ON_ERROR(bus_init(), TAG, "bus");
+        /* The pull-down holds INT1 low until the chip drives it. */
+        const gpio_config_t int1 = {
+            .pin_bit_mask = 1ULL << CONFIG_CUBE_IMU_INT1,
+            .mode = GPIO_MODE_INPUT,
+            .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        };
+        ESP_RETURN_ON_ERROR(gpio_config(&int1), TAG, "int1 gpio");
+        s_bus_up = true;
+    }
 
     uint8_t id = 0;
-    ESP_RETURN_ON_ERROR(read_regs(REG_CHIP_ID, &id, 1), TAG, "chip id");
+    ESP_RETURN_ON_ERROR(reset_chip(&id), TAG, "reset");
     if (id != CHIP_ID_BMI160) {
-        ESP_LOGE(TAG, "CHIP_ID 0x%02X, expected 0x%02X: %s", id, CHIP_ID_BMI160,
-                 id == 0x00 || id == 0xFF ? "nothing on the bus" : "not a BMI160");
+        /* Retried every other second: say it once. */
+        static uint8_t s_logged = CHIP_ID_BMI160;
+        if (id != s_logged) {
+            ESP_LOGE(TAG, "CHIP_ID 0x%02X, expected 0x%02X: %s", id, CHIP_ID_BMI160,
+                     id == 0x00 || id == 0xFF ? "nothing on the bus" : "not a BMI160");
+            s_logged = id;
+        }
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -210,17 +234,11 @@ esp_err_t bmi160_init(void)
     ESP_RETURN_ON_ERROR(write_reg(REG_INT_EN0, INT_D_TAP), TAG, "int en");
     ESP_RETURN_ON_ERROR(write_reg(REG_CMD, CMD_INT_RESET), TAG, "int reset");
 
-    vec3_t sum = v3(0.0f, 0.0f, 0.0f);
+    gyro_offset_init(&s_gyro_offset);
     imu_sample_t s;
-    for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
-        ESP_RETURN_ON_ERROR(read_direct(&s), TAG, "calibrate");
-        sum = v3_add(sum, s.gyro);
-        vTaskDelay(pdMS_TO_TICKS(BMI160_SAMPLE_MS));
-    }
-    s_gyro_bias = v3_scale(sum, 1.0f / CALIBRATION_SAMPLES);
-    ESP_LOGI(TAG,
-             "CHIP_ID 0x%02X, accel (%.2f, %.2f, %.2f) g, gyro offset (%.3f, %.3f, %.3f) rad/s", id,
-             s.accel.x, s.accel.y, s.accel.z, s_gyro_bias.x, s_gyro_bias.y, s_gyro_bias.z);
+    ESP_RETURN_ON_ERROR(read_direct(&s), TAG, "read");
+    ESP_LOGI(TAG, "CHIP_ID 0x%02X, accel (%.2f, %.2f, %.2f) g, gyro (%.3f, %.3f, %.3f) rad/s", id,
+             s.accel.x, s.accel.y, s.accel.z, s.gyro.x, s.gyro.y, s.gyro.z);
 
     ESP_RETURN_ON_ERROR(write_reg(REG_FIFO_CONFIG1, FIFO_GYR_ACC), TAG, "fifo config");
     return fifo_flush();
@@ -253,6 +271,9 @@ int bmi160_read(imu_sample_t *out, int max)
     if (read_regs(REG_FIFO_LENGTH, len, 2) != ESP_OK) {
         return -1;
     }
+    if (len[1] & 0xF8) { /* always 0: nobody drives the line */
+        return -1;
+    }
     const int count = (len[1] & 0x07) << 8 | len[0];
     /* A full FIFO drops the oldest frames; flush it and start over. */
     if (count > FIFO_SIZE - BMI160_SAMPLE_BYTES) {
@@ -272,7 +293,7 @@ int bmi160_read(imu_sample_t *out, int max)
     }
     for (int i = 0; i < n; i++) {
         out[i] = bmi160_decode(&buf[i * BMI160_SAMPLE_BYTES]);
-        out[i].gyro = v3_sub(out[i].gyro, s_gyro_bias);
+        gyro_offset_apply(&s_gyro_offset, &out[i]);
     }
     return n;
 }

@@ -4,8 +4,9 @@
  *
  * The cube joins the Wi-Fi network set in menuconfig, announces itself
  * over mDNS and takes a new image as an HTTP POST to /ota, which it writes
- * to the other app slot and boots. GET / returns the version, the startup
- * log and the latest log lines. All of it runs on core 1.
+ * to the other app slot and boots. GET / returns the version, GET /log the
+ * startup log and the latest log lines, and GET /telemetry a record of every
+ * recent frame (telemetry.h). All of it runs on core 1.
  *
  * A freshly updated image has to prove itself: if it does not reach the
  * network and report a working main loop within two minutes, or crashes

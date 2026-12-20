@@ -163,6 +163,25 @@ config CUBE_LINK_CHANNEL
         must either join the same network or all have no SSID and the same
         channel here.
 
+config CUBE_PORTAL
+    bool "Pour fluid between cubes"
+    default y
+    depends on CUBE_LINK
+    help
+        Knocking two cubes together opens the faces they touch with, and
+        fluid flows between them. A double tap then sorts the fluid back
+        into its own cube.
+
+config CUBE_KNOCK_THRESHOLD_MG
+    int "Knock threshold (mg)"
+    default 500
+    range 100 3000
+    depends on CUBE_PORTAL
+    help
+        Jolt that counts as a knock. Both cubes must feel one at the same
+        moment. The monitor logs every knock: lower this if knocking the
+        cubes together goes unnoticed.
+
 endmenu
 
 endmenu

@@ -18,6 +18,9 @@
 #define FLUID_LEVEL              60
 #define FLUID_HUE                120
 
+/* Room for another cube's fluid on top, poured in through a portal. */
+#define FLUID_CAPACITY (2 * FLUID_PARTICLES)
+
 /* Each particle carries a tint, a hue offset of up to this many degrees
  * either side of the fluid's hue, so the fluid is not one flat colour and
  * its shades swirl and mix as it flows. */

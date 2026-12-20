@@ -4,7 +4,8 @@ Firmware for an 8x8x8 LED cube whose particles fall the way the cube is
 tilted. Tilt it and the fluid flows downhill; shake it and the fluid
 sloshes; spin it and the fluid swirls against the spin and out to the
 walls. A double tap gives the fluid a new, random colour, on this cube and
-every linked cube in range.
+every linked cube in range. Knock two cubes together and the fluid pours
+from one into the other.
 
 It runs on an ESP32-S3 (ESP32-S3 SuperMini) with a BMI160 IMU and
 six 8x8 WS2812 panels, and is written in C for ESP-IDF 6.1. The physics is
@@ -170,8 +171,8 @@ Turn the option off again for the fluid.
 
 ### Normal operation
 
-Keep the cube still for the first second after power on: the gyro
-calibrates its zero offset then.
+The gyro calibrates its zero offset whenever the cube lies still for half a
+second, so put it down for a moment after power on.
 
 The monitor logs a status line every 100 frames: acceleration,
 rotation rate, and the physics, frame and LED send times.
@@ -189,11 +190,18 @@ curl -H "Authorization: Bearer $TOKEN" \
      --data-binary @build/gravity-cube.bin http://cube.local/ota
 ```
 
-`curl http://cube.local/`, or the same address in a browser, shows the
-running version (from `git describe`), the app slot and the log: the
-startup messages and the latest lines. It needs no token, so anyone on the
-network can read it, the Wi-Fi name included. If `cube.local` does not
-resolve, use the IP address the monitor logs once Wi-Fi is up.
+`http://cube.local/` shows the running version (from `git describe`) and
+the app slot. If `cube.local` does not resolve, use the IP address the
+monitor logs once Wi-Fi is up. Two more pages help to see what a cube does:
+
+- `/log`: the startup messages and the latest log lines.
+- `/telemetry`: a CSV line for each of the last 400 frames, about 7 s, with
+  the motion sensor's readings, knocks, the portal, particle counts and
+  timings. `tools/telemetry.py 60 cube1.local cube2.local` records several
+  cubes for a minute on one clock and prints a timeline of events.
+
+They need no token, so anyone on the network can read them, the Wi-Fi name
+included.
 
 ```mermaid
 sequenceDiagram
@@ -248,6 +256,8 @@ Without a token, anyone on the network can reflash the cube.
 | Update token | empty | Updates need `Authorization: Bearer <token>`; empty lets anyone on the network update |
 | Link with other cubes | on | Double taps change the colour of every linked cube, see [Linked cubes](#linked-cubes) |
 | Channel without Wi-Fi | 1 | Link channel when no Wi-Fi SSID is set |
+| Pour fluid between cubes | on | Knocked together, two cubes share their fluid, see [Pouring between cubes](#pouring-between-cubes) |
+| Knock threshold | 500 mg | Jolt that counts as a knock; lower it if knocking the cubes together goes unnoticed |
 
 The particle count and colour are in [`main/core/config.h`](main/core/config.h).
 
@@ -259,6 +269,7 @@ flowchart LR
     TAP[BMI160 tap engine] -->|double tap: random hue| FB
     TAP -->|hue| NOW[ESP-NOW<br/>other cubes]
     NOW -->|hue| FB
+    NOW <-->|fluid through a portal| FX
     MF -->|gravity + amplified motion| FX[fluid step]
     IMU -->|gyro, integrated| FX
     FX --> FB[frame builder]
@@ -335,6 +346,61 @@ sequenceDiagram
 The monitor logs every hue that comes in with its signal strength (RSSI).
 The message format is in [`main/core/link_msg.h`](main/core/link_msg.h).
 
+### Pouring between cubes
+
+Knock two cubes together, face to face, and the faces they touch with
+become one opening: a portal. Tip the pair and the fluid pours from one
+cube into the other. One cube switches to the opposite colour, so the two
+fluids stay apart to the eye as they mix.
+
+- **Move apart.** The cubes stay connected wherever they go: tip one over
+  its open face and the fluid comes out of the other cube's. Out of radio
+  reach the flow stops, and goes on once they are back.
+- **Sort back.** A double tap on either cube sends every drop home and ends
+  the connection: both cubes are as they started, half full, each with its
+  own fluid. If the other cube is silent for three seconds, the tapped cube
+  starts afresh on its own. Two knocks within 375 ms count as a double tap
+  here too, as the tap engine misses some. The first half second after the
+  portal opens does not count.
+
+```mermaid
+sequenceDiagram
+    participant A as Cube A (leader)
+    participant B as Cube B
+    Note over A,B: knocked together
+    A--)B: knock: jolt and gravity
+    B--)A: knock: jolt and gravity
+    A->>A: which faces touch, how is B turned?
+    A->>B: portal: session, face, turn
+    loop every frame, both ways
+        A->>B: free cells, gravity, particles (batch n)
+        B->>A: free cells, gravity, particles, "got n"
+    end
+```
+
+- **Faces.** Each cube's jolt points at the face that was hit, and both
+  know which way is down. The cube with the lower MAC address picks the
+  pair of faces and the turn between the cubes that fit both best. That is
+  only a first guess, as a jolt can point the wrong way; the motion of the
+  pair corrects it, usually within a second or two of tilting. Only the
+  right turn keeps both gravities in agreement. And when the pair rotates,
+  the sensor of the other cube, 9 cm away, feels a slightly different
+  acceleration, which shows on which side it is
+  ([`main/core/pair.h`](main/core/pair.h)).
+- **Flow.** A particle only leaves where the other cube reports a free
+  cell; elsewhere the face stays a wall. So fluid at the same level in both
+  cubes rests, and a higher level runs over into the lower.
+- **No drop lost.** A batch of particles is repeated every frame until the
+  other cube confirms it, and taken in only once. While the
+  other cube is out of reach the batch waits.
+- **Speed.** Frame time grows with the number of particles: a cube that
+  holds nearly all the fluid of both takes about 30 ms a frame, and its
+  fluid moves in slow motion.
+
+The log shows every knock, the faces a portal opens through, and how many
+particles the cube holds. The protocol is in
+[`main/core/portal.h`](main/core/portal.h).
+
 ## Enclosure
 
 [`case/voxel-skin/`](case/voxel-skin/README.md) holds the Voxel Skin
@@ -357,10 +423,12 @@ viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
 |---|---|
 | `main/main.c` | Main loop on core 0, LED task on core 1 |
 | `main/ota.c` | Wi-Fi, mDNS and the update server on core 1; keeps or rolls back a new image |
-| `main/link.c` | ESP-NOW link to other cubes: broadcasts double taps, takes them up from the others |
-| `main/bmi160.c` | BMI160 over SPI: setup, gyro calibration, FIFO reads |
+| `main/link.c` | ESP-NOW link to other cubes: broadcasts double taps and knocks, and carries the fluid between two cubes |
+| `main/telemetry.c` | The last frames' records for `/telemetry` |
+| `main/bmi160.c` | BMI160 over SPI: setup, FIFO reads, double taps |
 | `main/ws2812.c` | WS2812 chain through the `espressif/led_strip` component (RMT) |
-| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages |
+| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, knocks, the portal between two cubes |
+| `tools/telemetry.py` | Records the telemetry of several cubes |
 | `test/host/` | Unity tests for `main/core`, run on the host |
 | `case/` | Enclosure: generator, STLs and 3D viewers |
 

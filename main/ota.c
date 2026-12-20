@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_app_desc.h"
@@ -21,6 +22,7 @@
 #include "mdns.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
+#include "telemetry.h"
 
 static const char *TAG = "ota";
 
@@ -32,15 +34,20 @@ static const char *TAG = "ota";
 
 /* Time for the reply to leave before the restart. */
 #define RESTART_DELAY_MS 500
+/* Time for the goodbye to the router to go out. */
+#define SIGN_OFF_MS 200
 
 /* Reconnect delay after a dropped or failed join: doubles per failure. */
 #define RECONNECT_MIN_MS 1000
-#define RECONNECT_MAX_MS (60 * 1000)
+#define RECONNECT_MAX_MS (8 * 1000)
+/* A join that brought neither an address nor an error by then is started
+ * over. */
+#define JOIN_TIMEOUT_MS (20 * 1000)
 
 #define GOT_IP BIT0
 #define APP_OK BIT1
 
-/* Log kept for GET /: the first LOG_BOOT bytes since startup stay, the
+/* Log kept for GET /log: the first LOG_BOOT bytes since startup stay, the
  * rest holds the latest lines and wraps round. */
 #define LOG_SIZE 8192
 #define LOG_BOOT 3072
@@ -53,22 +60,51 @@ static SemaphoreHandle_t s_log_lock;
 static EventGroupHandle_t s_events;
 static esp_timer_handle_t s_reconnect_timer;
 static uint32_t s_reconnect_ms = RECONNECT_MIN_MS;
+static bool s_joining;    /* a join is under way */
+static bool s_restarting; /* signing off on purpose */
 
 static bool wifi_enabled(void)
 {
     return CONFIG_CUBE_WIFI_SSID[0] != '\0';
 }
 
+static void join(void)
+{
+    const esp_err_t err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi connect: %s", esp_err_to_name(err));
+    }
+    /* Runs out unless an address or an error comes first. */
+    esp_timer_stop(s_reconnect_timer);
+    ESP_ERROR_CHECK(esp_timer_start_once(s_reconnect_timer, JOIN_TIMEOUT_MS * 1000ULL));
+}
+
+/* Either the pause after a failed join is over, or a join hangs. */
 static void reconnect(void *arg)
 {
-    esp_wifi_connect();
+    if (s_joining) {
+        ESP_LOGW(TAG, "Wi-Fi join hangs, starting over");
+        s_joining = false;
+        /* Brings the disconnected event, and with it the next attempt. If
+         * it does not, this timer does. */
+        esp_wifi_disconnect();
+        ESP_ERROR_CHECK(esp_timer_start_once(s_reconnect_timer, RECONNECT_MAX_MS * 1000ULL));
+        return;
+    }
+    s_joining = true;
+    join();
 }
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        s_joining = true;
+        join();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (s_restarting) {
+            return;
+        }
+        s_joining = false;
         const wifi_event_sta_disconnected_t *event = data;
         ESP_LOGW(TAG, "Wi-Fi disconnected (reason %d), retrying in %lu ms", event->reason,
                  (unsigned long)s_reconnect_ms);
@@ -82,6 +118,8 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         ESP_LOGI(TAG, "Wi-Fi up: http://" IPSTR "/ or http://%s.local/", IP2STR(&event->ip_info.ip),
                  CONFIG_CUBE_HOSTNAME);
         s_reconnect_ms = RECONNECT_MIN_MS;
+        s_joining = false;
+        esp_timer_stop(s_reconnect_timer);
         xEventGroupSetBits(s_events, GOT_IP);
     }
 }
@@ -183,14 +221,56 @@ static bool authorized(httpd_req_t *req)
            strcmp(header, expected) == 0;
 }
 
-/* The running version, then the log. */
+/* The running version, and where to find the rest. */
 static esp_err_t get_status(httpd_req_t *req)
 {
     const esp_app_desc_t *app = esp_app_get_description();
-    char status[128];
-    snprintf(status, sizeof(status), "%s %s, running from %s\n\n", app->project_name, app->version,
-             esp_ota_get_running_partition()->label);
+    char status[384];
+    snprintf(status, sizeof(status),
+             "%s %s, running from %s\nhost %s, up %lld s, %lu bytes free\n\n"
+             "/log        startup messages and the latest log lines\n"
+             "/telemetry  the last frames as CSV; ?after=<seq> for newer ones only\n",
+             app->project_name, app->version, esp_ota_get_running_partition()->label,
+             CONFIG_CUBE_HOSTNAME, esp_timer_get_time() / 1000000,
+             (unsigned long)esp_get_free_heap_size());
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, status);
+}
 
+/* A "# now=<ms>" line to line up the clocks, the column names, and a line
+ * for every frame after ?after=<seq>. */
+static esp_err_t get_telemetry(httpd_req_t *req)
+{
+    uint32_t after = 0;
+    char query[32], value[12];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "after", value, sizeof(value)) == ESP_OK) {
+        after = strtoul(value, NULL, 10);
+    }
+    static char buf[2048]; /* the server handles one request at a time */
+    httpd_resp_set_type(req, "text/csv");
+    size_t len = (size_t)snprintf(buf, sizeof(buf), "# now=%lld\n" TELEMETRY_COLUMNS,
+                                  esp_timer_get_time() / 1000);
+    telemetry_t t;
+    /* At most one ring full, or a slow reader would never be done. */
+    for (int i = 0; i < TELEMETRY_FRAMES && telemetry_next(after, &t); i++) {
+        after = t.seq;
+        if (sizeof(buf) - len < 256) {
+            if (httpd_resp_send_chunk(req, buf, (ssize_t)len) != ESP_OK) {
+                return ESP_FAIL;
+            }
+            len = 0;
+        }
+        len += telemetry_format(&t, buf + len, sizeof(buf) - len);
+    }
+    if (httpd_resp_send_chunk(req, buf, (ssize_t)len) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+static esp_err_t get_log(httpd_req_t *req)
+{
     /* Sent from a copy, so a slow client does not hold up the main loop. */
     static char copy[LOG_SIZE];
     xSemaphoreTake(s_log_lock, portMAX_DELAY);
@@ -200,7 +280,6 @@ static esp_err_t get_status(httpd_req_t *req)
     xSemaphoreGive(s_log_lock);
 
     httpd_resp_set_type(req, "text/plain");
-    httpd_resp_sendstr_chunk(req, status);
     if (wrapped) {
         httpd_resp_send_chunk(req, copy, LOG_BOOT);
         httpd_resp_sendstr_chunk(req, "\n[...]\n");
@@ -212,6 +291,16 @@ static esp_err_t get_status(httpd_req_t *req)
         httpd_resp_send_chunk(req, copy, pos);
     }
     return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+/* Leave the network before a restart. Otherwise the router takes the cube
+ * for still connected and may turn it away when it comes back. */
+static void sign_off(void)
+{
+    s_restarting = true;
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(SIGN_OFF_MS));
+    esp_wifi_stop();
 }
 
 /* The body is the app image, build/gravity-cube.bin. */
@@ -265,6 +354,7 @@ static esp_err_t post_ota(httpd_req_t *req)
     ESP_LOGI(TAG, "Update written to %s, restarting", slot->label);
     httpd_resp_sendstr(req, "Update written, restarting\n");
     vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+    sign_off();
     esp_restart();
     return ESP_OK;
 }
@@ -277,8 +367,13 @@ static void server_start(void)
     httpd_handle_t server;
     ESP_ERROR_CHECK(httpd_start(&server, &config));
     static const httpd_uri_t status = {.uri = "/", .method = HTTP_GET, .handler = get_status};
+    static const httpd_uri_t log = {.uri = "/log", .method = HTTP_GET, .handler = get_log};
+    static const httpd_uri_t telemetry = {
+        .uri = "/telemetry", .method = HTTP_GET, .handler = get_telemetry};
     static const httpd_uri_t update = {.uri = "/ota", .method = HTTP_POST, .handler = post_ota};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &status));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &log));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &telemetry));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &update));
 }
 
@@ -300,6 +395,7 @@ static void verify_image(void)
         ESP_LOGI(TAG, "New firmware kept");
     } else {
         ESP_LOGE(TAG, "New firmware failed its check, going back to the previous one");
+        sign_off();
         esp_ota_mark_app_invalid_rollback_and_reboot();
     }
 }
