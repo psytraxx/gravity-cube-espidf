@@ -6,6 +6,11 @@
 cmake_minimum_required(VERSION 3.22)
 project(gravity_cube_host_tests C)
 
+# The portal tests run two whole cubes: too slow without optimisation.
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
