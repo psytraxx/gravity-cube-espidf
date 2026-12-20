@@ -9,16 +9,9 @@
  * little slower than it would at the cube's real size. */
 #define GRAVITY 0.14f
 
-/* Multiplier on the cube's rotation forces (Euler, Coriolis, centrifugal).
- * 1.0 is the real thing. */
-#define ROTATION_GAIN 1.0f
-
 /* Particle radius in cells: particles closer than twice this are pushed
  * apart, and they stay this far from the walls. */
 #define PARTICLE_RADIUS 0.3f
-
-/* Pushing-apart passes per step. */
-#define SEPARATION_PASSES 1
 
 /* Gauss-Seidel passes of the pressure solve, and its over-relaxation. */
 #define PRESSURE_ITERATIONS 30
@@ -95,55 +88,67 @@ static inline int cell_of(float v)
     return c < 0 ? 0 : c >= N ? N - 1 : c;
 }
 
-/* Trilinear weights of a point over the 8 nearest samples of a grid whose
- * samples sit at integer coordinates plus `offset` per axis, with `size`
- * samples per axis. */
+/* Where a particle sits on the grids: per axis, the two samples either
+ * side and their weights, for samples on the cell boundaries (ON_FACE,
+ * N + 1 of them) and at the cell centres (MID_CELL, N of them). A sample
+ * beyond the grid (past a wall) gets no weight rather than having it folded
+ * into the sample inside, which would make cells along the walls look
+ * packed. */
+enum { ON_FACE, MID_CELL };
+
+typedef struct {
+    int at[3][2][2]; /* axis, ON_FACE or MID_CELL, lower or upper sample */
+    float w[3][2][2];
+} spot_t;
+
+static void locate(vec3_t pos, bool faces, spot_t *s)
+{
+    for (int d = 0; d < 3; d++) {
+        for (int kind = faces ? ON_FACE : MID_CELL; kind <= MID_CELL; kind++) {
+            const float g = axis(pos, d) - (kind == MID_CELL ? 0.5f : 0.0f);
+            const int size = kind == MID_CELL ? N : N + 1;
+            const int b = (int)(g + 1.0f) - 1; /* floor for g > -1 */
+            const float t = g - (float)b;
+            for (int k = 0; k < 2; k++) {
+                const int i = b + k;
+                const bool inside = i >= 0 && i < size;
+                s->at[d][kind][k] = inside ? i : 0;
+                s->w[d][kind][k] = inside ? (k ? t : 1.0f - t) : 0.0f;
+            }
+        }
+    }
+}
+
+/* Trilinear weights over the 8 nearest samples of a grid. */
 typedef struct {
     int idx[8];
     float w[8];
 } stencil_t;
 
-static void stencil(vec3_t pos, const float offset[3], const int size[3], stencil_t *s)
+/* Over the faces carrying component a: they sit on the cell boundary along
+ * a and at the cell centre along the other two axes. Over the cell centres
+ * for a == 3. The weights are products of one per axis. */
+static void stencil(const spot_t *s, int a, stencil_t *out)
 {
-    /* Per axis: the two samples either side and their weights. A sample
-     * beyond the grid (past a wall) gets no weight rather than having it
-     * folded into the sample inside, which would make cells along the
-     * walls look packed. */
-    int at[3][2];
-    float w[3][2];
-    for (int d = 0; d < 3; d++) {
-        const float g = axis(pos, d) - offset[d];
-        const int b = (int)(g + 1.0f) - 1; /* floor for g > -1 */
-        const float t = g - (float)b;
-        for (int k = 0; k < 2; k++) {
-            const int i = b + k;
-            const bool inside = i >= 0 && i < size[d];
-            at[d][k] = inside ? i : 0;
-            w[d][k] = inside ? (k ? t : 1.0f - t) : 0.0f;
+    const int kx = a == 0 ? ON_FACE : MID_CELL, ky = a == 1 ? ON_FACE : MID_CELL,
+              kz = a == 2 ? ON_FACE : MID_CELL;
+    const int nx = N + (a == 0), ny = N + (a == 1);
+    int c = 0;
+    for (int dz = 0; dz < 2; dz++) {
+        const float wz = s->w[2][kz][dz];
+        const int iz = ny * s->at[2][kz][dz];
+        for (int dy = 0; dy < 2; dy++) {
+            const float wyz = s->w[1][ky][dy] * wz;
+            const int row = nx * (s->at[1][ky][dy] + iz);
+            out->idx[c] = s->at[0][kx][0] + row;
+            out->w[c++] = s->w[0][kx][0] * wyz;
+            out->idx[c] = s->at[0][kx][1] + row;
+            out->w[c++] = s->w[0][kx][1] * wyz;
         }
     }
-    for (int c = 0; c < 8; c++) {
-        const int dx = c & 1, dy = (c >> 1) & 1, dz = c >> 2;
-        s->idx[c] = at[0][dx] + size[0] * (at[1][dy] + size[1] * at[2][dz]);
-        s->w[c] = w[0][dx] * w[1][dy] * w[2][dz];
-    }
 }
 
-/* Stencil over the faces carrying component a: they sit on the cell
- * boundary along a and at the cell centre along the other two axes. */
-static void face_stencil(int a, vec3_t pos, stencil_t *s)
-{
-    const float offset[3] = {a == 0 ? 0.0f : 0.5f, a == 1 ? 0.0f : 0.5f, a == 2 ? 0.0f : 0.5f};
-    const int size[3] = {N + (a == 0), N + (a == 1), N + (a == 2)};
-    stencil(pos, offset, size, s);
-}
-
-static void cell_stencil(vec3_t pos, stencil_t *s)
-{
-    static const float offset[3] = {0.5f, 0.5f, 0.5f};
-    static const int size[3] = {N, N, N};
-    stencil(pos, offset, size, s);
-}
+#define CELLS 3
 
 /* The open face's cell in front of a position. */
 static uint64_t face_cell(int face, vec3_t pos)
@@ -329,11 +334,13 @@ static void particles_to_grid(fluid_t *f)
 {
     memset(f->vel, 0, sizeof f->vel);
     memset(f->weight, 0, sizeof f->weight);
+    spot_t spot;
     stencil_t s;
     for (int i = 0; i < f->n; i++) {
         const particle_t *p = &f->p[i];
+        locate(p->pos, true, &spot);
         for (int a = 0; a < 3; a++) {
-            face_stencil(a, p->pos, &s);
+            stencil(&spot, a, &s);
             const float v = axis(p->vel, a);
             for (int c = 0; c < 8; c++) {
                 f->vel[a][s.idx[c]] += s.w[c] * v;
@@ -361,67 +368,83 @@ static void particles_to_grid(fluid_t *f)
     memcpy(f->prev, f->vel, sizeof f->prev);
 }
 
-/* Make the flow out of every fluid cell zero (Gauss-Seidel with
- * over-relaxation), against closed walls and an open surface; a portal's
- * open cells count as surface too. Cells packed above the rest density get a little outflow, which spreads them out
- * again. */
-static inline __attribute__((always_inline)) void solve(fluid_t *f, bool portal)
+/* The cells the pressure solve works on, worked out once a step: the
+ * faces it may change (FACE_X0 ... FACE_Z1), 1 / their number, and the
+ * outflow that spreads a packed cell out again. */
+enum { FACE_X0 = 1, FACE_X1 = 2, FACE_Y0 = 4, FACE_Y1 = 8, FACE_Z0 = 16, FACE_Z1 = 32 };
+
+static int find_fluid_cells(fluid_t *f)
 {
     const float rest = (float)FLUID_PARTICLES_PER_CELL;
+    int n = 0;
+    for (int k = 0; k < N; k++) {
+        for (int j = 0; j < N; j++) {
+            for (int i = 0; i < N; i++) {
+                const int cell = cell_index(i, j, k);
+                if (f->count[cell] == 0) {
+                    continue;
+                }
+                /* Walls are shut, except a portal's open cells. */
+                const bool x0 = i > 0 || is_open(f, 0, j, k), x1 = i < N - 1 || is_open(f, 1, j, k);
+                const bool y0 = j > 0 || is_open(f, 2, i, k), y1 = j < N - 1 || is_open(f, 3, i, k);
+                const bool z0 = k > 0 || is_open(f, 4, i, j), z1 = k < N - 1 || is_open(f, 5, i, j);
+                const float compression = f->density[cell] - rest;
+                f->solve[n++] = (solve_cell_t){
+                    .x0 = (uint16_t)face_index(0, i, j, k),
+                    .y0 = (uint16_t)face_index(1, i, j, k),
+                    .z0 = (uint16_t)face_index(2, i, j, k),
+                    .faces = (uint8_t)(x0 * FACE_X0 | x1 * FACE_X1 | y0 * FACE_Y0 | y1 * FACE_Y1 |
+                                       z0 * FACE_Z0 | z1 * FACE_Z1),
+                    .inv_open = INV_OPEN[x0 + x1 + y0 + y1 + z0 + z1],
+                    .outflow = compression > 0.0f ? DRIFT_STIFFNESS * compression : 0.0f,
+                };
+            }
+        }
+    }
+    return n;
+}
+
+/* Make the flow out of every fluid cell zero (Gauss-Seidel with
+ * over-relaxation), against closed walls and an open surface; a portal's
+ * open cells count as surface too. Cells packed above the rest density get
+ * a little outflow, which spreads them out again. */
+static void solve_pressure(fluid_t *f)
+{
+    const int cells = find_fluid_cells(f);
     /* Holding another cube's fluid too, spend no more time on the solve
      * than for one cube's. */
     const int iterations = f->n <= FLUID_PARTICLES ? PRESSURE_ITERATIONS
                                                    : PRESSURE_ITERATIONS * FLUID_PARTICLES / f->n;
+    float *vx = f->vel[0], *vy = f->vel[1], *vz = f->vel[2];
     for (int it = 0; it < iterations; it++) {
-        for (int k = 0; k < N; k++) {
-            for (int j = 0; j < N; j++) {
-                for (int i = 0; i < N; i++) {
-                    const int cell = cell_index(i, j, k);
-                    if (f->count[cell] == 0) {
-                        continue;
-                    }
-                    const int x0 = face_index(0, i, j, k), x1 = face_index(0, i + 1, j, k);
-                    const int y0 = face_index(1, i, j, k), y1 = face_index(1, i, j + 1, k);
-                    const int z0 = face_index(2, i, j, k), z1 = face_index(2, i, j, k + 1);
-                    float sx0 = i > 0, sx1 = i < N - 1;
-                    float sy0 = j > 0, sy1 = j < N - 1;
-                    float sz0 = k > 0, sz1 = k < N - 1;
-                    if (portal) {
-                        sx0 = sx0 || is_open(f, 0, j, k);
-                        sx1 = sx1 || is_open(f, 1, j, k);
-                        sy0 = sy0 || is_open(f, 2, i, k);
-                        sy1 = sy1 || is_open(f, 3, i, k);
-                        sz0 = sz0 || is_open(f, 4, i, j);
-                        sz1 = sz1 || is_open(f, 5, i, j);
-                    }
-                    const int open = (int)(sx0 + sx1 + sy0 + sy1 + sz0 + sz1);
-                    float div = f->vel[0][x1] - f->vel[0][x0] + f->vel[1][y1] - f->vel[1][y0] +
-                                f->vel[2][z1] - f->vel[2][z0];
-                    const float compression = f->density[cell] - rest;
-                    if (compression > 0.0f) {
-                        div -= DRIFT_STIFFNESS * compression;
-                    }
-                    const float p = -div * INV_OPEN[open] * OVER_RELAXATION;
-                    f->vel[0][x0] -= sx0 * p;
-                    f->vel[0][x1] += sx1 * p;
-                    f->vel[1][y0] -= sy0 * p;
-                    f->vel[1][y1] += sy1 * p;
-                    f->vel[2][z0] -= sz0 * p;
-                    f->vel[2][z1] += sz1 * p;
-                }
+        for (int c = 0; c < cells; c++) {
+            const solve_cell_t *s = &f->solve[c];
+            /* The +x face is next along x, the +y face a row of N on, the
+             * +z face a layer of N * N on. */
+            const int x0 = s->x0, x1 = x0 + 1, y0 = s->y0, y1 = y0 + N, z0 = s->z0,
+                      z1 = z0 + N * N;
+            const float div = vx[x1] - vx[x0] + vy[y1] - vy[y0] + vz[z1] - vz[z0] - s->outflow;
+            const float p = -div * s->inv_open * OVER_RELAXATION;
+            const unsigned faces = s->faces;
+            if (faces & FACE_X0) {
+                vx[x0] -= p;
+            }
+            if (faces & FACE_X1) {
+                vx[x1] += p;
+            }
+            if (faces & FACE_Y0) {
+                vy[y0] -= p;
+            }
+            if (faces & FACE_Y1) {
+                vy[y1] += p;
+            }
+            if (faces & FACE_Z0) {
+                vz[z0] -= p;
+            }
+            if (faces & FACE_Z1) {
+                vz[z1] += p;
             }
         }
-    }
-}
-
-/* Two copies of the solve, so that a cube on its own does not pay for the
- * portal's checks. */
-static void solve_pressure(fluid_t *f)
-{
-    if (f->face != FLUID_NO_FACE && f->open != 0) {
-        solve(f, true);
-    } else {
-        solve(f, false);
     }
 }
 
@@ -430,11 +453,13 @@ static void solve_pressure(fluid_t *f)
  * with particles nearby count. */
 static void grid_to_particles(fluid_t *f)
 {
+    spot_t spot;
     stencil_t s;
     for (int i = 0; i < f->n; i++) {
         particle_t *p = &f->p[i];
+        locate(p->pos, true, &spot);
         for (int a = 0; a < 3; a++) {
-            face_stencil(a, p->pos, &s);
+            stencil(&spot, a, &s);
             float sum = 0.0f, pic = 0.0f, change = 0.0f;
             for (int c = 0; c < 8; c++) {
                 const int idx = s.idx[c];
@@ -461,11 +486,13 @@ static void update_density(fluid_t *f)
     memset(f->density, 0, sizeof f->density);
     memset(f->tint, 0, sizeof f->tint);
     memset(f->guests, 0, sizeof f->guests);
+    spot_t spot;
     stencil_t s;
     for (int i = 0; i < f->n; i++) {
         const particle_t *p = &f->p[i];
         const float tint = p->tint + FLUID_SPEED_TINT * v3_len(p->vel);
-        cell_stencil(p->pos, &s);
+        locate(p->pos, false, &spot);
+        stencil(&spot, CELLS, &s);
         for (int c = 0; c < 8; c++) {
             f->density[s.idx[c]] += s.w[c];
             f->tint[s.idx[c]] += s.w[c] * tint;
@@ -530,8 +557,8 @@ void fluid_step(fluid_t *f, vec3_t accel)
     const vec3_t center = v3(N / 2.0f, N / 2.0f, N / 2.0f);
     /* In the turning cube the fluid feels the Euler force (the spin
      * speeding up), Coriolis and centrifugal forces. */
-    const vec3_t spin = v3_scale(f->rotation, ROTATION_GAIN);
-    const vec3_t spin_up = v3_sub(spin, v3_scale(f->last_rotation, ROTATION_GAIN));
+    const vec3_t spin = f->rotation;
+    const vec3_t spin_up = v3_sub(spin, f->last_rotation);
     f->last_rotation = f->rotation;
 
     for (int i = 0; i < f->n; i++) {
@@ -562,9 +589,7 @@ void fluid_step(fluid_t *f, vec3_t accel)
         p->pos = v3_add(p->pos, p->vel);
         collide(f, p);
     }
-    for (int pass = 0; pass < SEPARATION_PASSES; pass++) {
-        push_apart(f);
-    }
+    push_apart(f);
     take_leavers(f);
     update_density(f);
 }

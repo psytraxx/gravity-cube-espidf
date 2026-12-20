@@ -7,7 +7,3 @@ idf_component_register(
     REQUIRES esp_driver_i2s esp_driver_spi esp_rom esp_driver_gpio esp_timer log freertos
              app_update esp_app_format esp_event esp_http_server esp_netif esp_wifi nvs_flash
 )
-# The physics dominates frame time; optimise the core for speed.
-set_source_files_properties(
-    core/fluid.c core/motion.c
-    PROPERTIES COMPILE_OPTIONS "-O2")

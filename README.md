@@ -244,7 +244,7 @@ Without a token, anyone on the network can reflash the cube.
 |---|---|---|
 | LED data GPIO | 2 | |
 | Panel wiring | Rows | Rows or zigzag columns, see [LEDs](#leds) |
-| Physics step period | 18 ms | The physics constants are per step; a fluid step takes ~17 ms, so 18 ms (55 fps) is the shortest it keeps up with |
+| Physics step period | 18 ms | The physics constants are per step; a fluid step takes ~14 ms, up to ~28 ms in a cube holding the fluid of two |
 | Assembly pattern | off | A still pattern instead of the fluid, for putting the panels in, see [Assembly pattern](#assembly-pattern) |
 | Microphone test | off | Logs the microphone's level instead of running the fluid, see [Microphone test](#microphone-test) |
 | Microphone SCK, WS, SD | 5, 6, 7 | Only shown with the microphone test on |
@@ -254,9 +254,8 @@ Without a token, anyone on the network can reflash the cube.
 | Wi-Fi SSID, password | empty | Network for updates over Wi-Fi; an empty SSID turns Wi-Fi off |
 | Hostname | cube | Answers at `http://cube.local/` |
 | Update token | empty | Updates need `Authorization: Bearer <token>`; empty lets anyone on the network update |
-| Link with other cubes | on | Double taps change the colour of every linked cube, see [Linked cubes](#linked-cubes) |
+| Link with other cubes | on | Double taps change the colour of every linked cube, see [Linked cubes](#linked-cubes), and knocked together two cubes share their fluid, see [Pouring between cubes](#pouring-between-cubes) |
 | Channel without Wi-Fi | 1 | Link channel when no Wi-Fi SSID is set |
-| Pour fluid between cubes | on | Knocked together, two cubes share their fluid, see [Pouring between cubes](#pouring-between-cubes) |
 | Knock threshold | 500 mg | Jolt that counts as a knock; lower it if knocking the cubes together goes unnoticed |
 
 The particle count and colour are in [`main/core/config.h`](main/core/config.h).
@@ -313,7 +312,7 @@ divergence-free against the walls. The particles take back the change
 stay evenly spread; cells packed above two particles get a little
 outflow, so the fluid keeps its volume. A voxel lights once the particle
 density at its centre reaches 1.2 and goes dark below 0.4, so a settled
-surface does not flicker. A step takes ~17 ms on the ESP32-S3.
+surface does not flicker. A step takes ~14 ms on the ESP32-S3.
 
 ## Linked cubes
 
@@ -394,7 +393,7 @@ sequenceDiagram
   other cube confirms it, and taken in only once. While the
   other cube is out of reach the batch waits.
 - **Speed.** Frame time grows with the number of particles: a cube that
-  holds nearly all the fluid of both takes about 30 ms a frame, and its
+  holds nearly all the fluid of both takes about 25 ms a frame, and its
   fluid moves in slow motion.
 
 The log shows every knock, the faces a portal opens through, and how many
