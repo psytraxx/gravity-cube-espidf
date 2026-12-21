@@ -343,6 +343,9 @@ How it hears the music:
   rise in each as the beat. That picks the kick out of a fast rolling
   bassline, as in psychedelic trance at 140 beats a minute. With a bassline
   as loud as the kick it can settle on a bass note instead, still in tempo.
+- **Hands.** The microphone hears hands on the cube far louder than the
+  music. The cube cuts such peaks off and goes back to the music within
+  about two seconds.
 - **Core.** The microphone runs in this preset only, on core 1, so the
   physics keeps its time.
 
@@ -351,8 +354,9 @@ answer, the log says which wire to check and the double tap skips this
 preset. The log also shows the bass level and beats every 100 frames.
 
 The constants are in [`main/core/sound.c`](main/core/sound.c) and
-[`main/core/palette.c`](main/core/palette.c). They are tuned on computed music;
-beat detection through the enclosure is not yet tested on a cube.
+[`main/core/palette.c`](main/core/palette.c). They are tuned on
+computed music and on the bass levels two cubes recorded from a track at
+about 158 beats a minute.
 
 ## Linked cubes
 

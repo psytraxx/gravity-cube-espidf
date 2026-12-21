@@ -160,6 +160,22 @@ static void test_quiet_again_after_the_music(void)
     TEST_ASSERT_EQUAL_INT(h.hops, h.quiet_hops);
 }
 
+/* Hands on the cube are far louder than the music. Two seconds later the
+ * bass level and the beats are back. */
+static void test_recovers_from_handling(void)
+{
+    const music_t m = {.kick = 0.01f, .rolling = 0.004f, .bpm = 140};
+    play(m, 10);
+    for (int i = 0; i < 3; i++) {
+        play((music_t){.kick = 0.5f, .bpm = 60}, 0.3f);
+        play(m, 0.4f);
+    }
+    play(m, 2);
+    const heard_t h = play(m, 6);
+    TEST_ASSERT_TRUE(h.bass_high > 0.8f);
+    TEST_ASSERT_INT_WITHIN(3, 14, h.beats);
+}
+
 /* The bass level swings with every kick, at any volume. */
 static void test_bass_level_follows_the_kick(void)
 {
@@ -185,6 +201,7 @@ int main(void)
     RUN_TEST(test_fast_trance);
     RUN_TEST(test_steady_sounds_are_quiet);
     RUN_TEST(test_quiet_again_after_the_music);
+    RUN_TEST(test_recovers_from_handling);
     RUN_TEST(test_bass_level_follows_the_kick);
     return UNITY_END();
 }

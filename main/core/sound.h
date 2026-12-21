@@ -36,11 +36,13 @@ typedef struct {
     bool armed;     /* the bass fell back since the last beat */
 
     /* The rhythm of the bass, all in amplitudes. */
-    float amps[SOUND_RISE], amp_mean, amp_peak;
+    float amps[SOUND_RISE], amp_mean;
+    float loud; /* what counts as loud bass at the moment */
     float rises[SOUND_RING], rise_mean, rise_peak, power;
     float match[SOUND_LAGS]; /* of the rises with those one lag earlier */
     float fold[SOUND_RING];  /* rises added up over the beats before */
     float rhythm;            /* how steady, up to 1 */
+    bool steady;
     int hop;
     bool fold_armed;
 } sound_t;

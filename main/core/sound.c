@@ -36,8 +36,11 @@
 #define FLOOR_RISE_DB  0.004f /* per hop: 0.5 dB a second */
 
 /* The rhythm is steady once the rises of the bass repeat this well (1 is
- * exactly) after some lag. Noise stays below 0.4, music is above 0.8. */
-#define RHYTHM_STEADY 0.5f
+ * exactly) after some lag, and until they no longer repeat even that well.
+ * Noise averages 0.15 and seldom passes the first; a track heard through
+ * the case can stay near 0.4. */
+#define RHYTHM_STEADY 0.45f
+#define RHYTHM_LOST   0.25f
 #define SMOOTH_3S     0.0027f
 #define SMOOTH_2S     0.0040f
 /* Rises are added up over the beats before, each counting this much less
@@ -52,8 +55,14 @@
 #define RISE_OF_MEAN 0.12f
 #define RISE_FALL    0.997f /* of the largest, per hop */
 
-/* Of the loudest bass, per hop: half in 6 s. */
-#define AMP_FALL 0.9991f
+/* What counts as loud bass follows the music by these factors per hop: twice
+ * as loud in 0.15 s of bass louder than that, half in 1.5 s. Anything more
+ * than LOUD_CLIP times as loud is cut off there. So hands on the cube, far
+ * louder than the music, are forgotten within a second or two. */
+#define LOUD_RISE 1.04f
+#define LOUD_FALL 0.9963f
+#define LOUD_CLIP 1.5f
+#define LOUD_LEAST 3e-4f /* SILENCE_DB as an amplitude */
 /* This much of the average bass counts as none. */
 #define BASS_FLOOR 0.6f
 
@@ -71,7 +80,10 @@ static float at(const float ring[SOUND_RING], int hop)
  * s->rhythm says how steady it is. */
 static bool rhythm_step(sound_t *s)
 {
-    const float amp = sqrtf(s->bass);
+    const float heard = sqrtf(s->bass);
+    s->loud = fmaxf(LOUD_LEAST, heard > s->loud ? fminf(heard, LOUD_RISE * s->loud)
+                                              : LOUD_FALL * s->loud);
+    const float amp = fminf(heard, LOUD_CLIP * s->loud);
     float low = amp;
     for (int i = 0; i < SOUND_RISE; i++) {
         low = fminf(low, s->amps[i]);
@@ -80,7 +92,6 @@ static bool rhythm_step(sound_t *s)
     s->amps[n % SOUND_RISE] = amp;
     const float rise = amp - low;
     s->amp_mean += SMOOTH_1500MS * (amp - s->amp_mean);
-    s->amp_peak = fmaxf(amp, AMP_FALL * s->amp_peak);
     s->rise_peak = fmaxf(rise, RISE_FALL * s->rise_peak);
 
     /* How well the rises match themselves one lag earlier, for every lag
@@ -144,7 +155,8 @@ sound_reading_t sound_add(sound_t *s, const int32_t slots[2 * SOUND_HOP])
         s->since_beat = QUIET_HOPS;
         s->armed = true;
         const float amp = sqrtf(s->bass);
-        s->amp_mean = s->amp_peak = amp;
+        s->amp_mean = amp;
+        s->loud = fmaxf(amp, LOUD_LEAST);
         for (int i = 0; i < SOUND_RISE; i++) {
             s->amps[i] = amp;
         }
@@ -161,13 +173,13 @@ sound_reading_t sound_add(sound_t *s, const int32_t slots[2 * SOUND_HOP])
         s->armed = true;
     }
     const bool on_rhythm = rhythm_step(s);
-    const bool steady = s->rhythm > RHYTHM_STEADY;
-    const bool beat = steady ? on_rhythm : s->armed && above > BEAT_DB;
+    s->steady = s->rhythm > (s->steady ? RHYTHM_LOST : RHYTHM_STEADY);
+    const bool beat = s->steady ? on_rhythm : s->armed && above > BEAT_DB;
     if (beat && bass_db > SILENCE_DB && s->since_beat >= BEAT_GAP) {
         /* The smoothed bass is still on its way up; this hop's own level
          * tells a hard beat from a soft one. */
         const float over = decibels(bass / SOUND_HOP) - s->bass_mean_db;
-        r.beat = clampf((steady ? over : over - BEAT_DB) / BEAT_RANGE_DB, 0.0f, 1.0f);
+        r.beat = clampf((s->steady ? over : over - BEAT_DB) / BEAT_RANGE_DB, 0.0f, 1.0f);
         s->since_beat = 0;
         s->armed = s->fold_armed = false;
     }
@@ -176,7 +188,7 @@ sound_reading_t sound_add(sound_t *s, const int32_t slots[2 * SOUND_HOP])
               (s->since_beat > QUIET_HOPS && s->peak_db - s->floor_db < QUIET_SWING_DB);
     if (!r.quiet) {
         const float none = BASS_FLOOR * s->amp_mean;
-        r.bass = clampf((sqrtf(s->bass) - none) / (s->amp_peak - none + 1e-9f), 0.0f, 1.0f);
+        r.bass = clampf((sqrtf(s->bass) - none) / fmaxf(s->loud - none, 0.1f * s->loud), 0.0f, 1.0f);
     }
     return r;
 }
