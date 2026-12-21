@@ -3,8 +3,8 @@
 Firmware for an 8x8x8 LED cube whose particles fall the way the cube is
 tilted. Tilt it and the fluid flows downhill; shake it and the fluid
 sloshes; spin it and the fluid swirls against the spin and out to the
-walls. A double tap gives the fluid a new, random colour, on this cube and
-every linked cube in range. Knock two cubes together and the fluid pours
+walls. A double tap steps through the presets, five colours and one that
+dances to music, on this cube and every linked cube in range. Knock two cubes together and the fluid pours
 from one into the other.
 
 It runs on an ESP32-S3 (ESP32-S3 SuperMini) with a BMI160 IMU and
@@ -22,7 +22,7 @@ a port of the fluid solver in
 | 330 Ω resistor | In series with the data line, at the first panel |
 | 1500 µF capacitor | Across 5 V and GND at the first panel (10 V or more), against the inrush when the LEDs switch |
 | 1N5819 Schottky diode | From the 5 V supply to the SuperMini's 5V pin, so USB cannot feed the LEDs or the supply |
-| INMP441 breakout | I2S microphone, 1.8–3.3 V; only read by the [microphone test](#microphone-test) |
+| INMP441 breakout | I2S microphone, 1.8–3.3 V; hears the music for the [sound preset](#sound-preset); optional |
 | 5 V supply | Sized for the LEDs; the firmware keeps them dim (one channel at 60/255 or less) |
 
 ## Wiring
@@ -99,8 +99,9 @@ up to 10 MHz). The pins are settable in menuconfig.
 | SD | GPIO 7 (I2S data) |
 | L/R | GND (left channel) |
 
-The fluid does not use the microphone; the
-[microphone test](#microphone-test) checks its wiring. The ESP32-S3 routes I2S to any
+The [sound preset](#sound-preset) listens to it; the
+[microphone test](#microphone-test) checks its wiring. Without a microphone
+the cube leaves that preset out. The ESP32-S3 routes I2S to any
 GPIO, so these pins are just free ones next to each other on the header,
 clear of the strapping pins.
 
@@ -196,8 +197,8 @@ monitor logs once Wi-Fi is up. Two more pages help to see what a cube does:
 
 - `/log`: the startup messages and the latest log lines.
 - `/telemetry`: a CSV line for each of the last 400 frames, about 7 s, with
-  the motion sensor's readings, knocks, the portal, particle counts and
-  timings. `tools/telemetry.py 60 cube1.local cube2.local` records several
+  the motion sensor's readings, knocks, the portal, particle counts,
+  timings, and in the sound preset the bass and treble levels and the beats. `tools/telemetry.py 60 cube1.local cube2.local` records several
   cubes for a minute on one clock and prints a timeline of events.
 
 They need no token, so anyone on the network can read them, the Wi-Fi name
@@ -247,14 +248,14 @@ Without a token, anyone on the network can reflash the cube.
 | Physics step period | 18 ms | The physics constants are per step; a fluid step takes ~14 ms, up to ~28 ms in a cube holding the fluid of two |
 | Assembly pattern | off | A still pattern instead of the fluid, for putting the panels in, see [Assembly pattern](#assembly-pattern) |
 | Microphone test | off | Logs the microphone's level instead of running the fluid, see [Microphone test](#microphone-test) |
-| Microphone SCK, WS, SD | 5, 6, 7 | Only shown with the microphone test on |
-| Tap threshold | 1000 mg | In 125 mg steps. Raise it if sloshing changes the colour, lower it if taps are missed |
+| Microphone SCK, WS, SD | 5, 6, 7 | I2S pins of the [microphone](#inmp441-microphone-i2s) |
+| Tap threshold | 1000 mg | In 125 mg steps. Raise it if sloshing changes the preset, lower it if taps are missed |
 | IMU SPI pins | 11, 13, 12, 10 | MOSI, MISO, SCLK, CS |
 | IMU INT1 GPIO | 9 | Double-tap interrupt |
 | Wi-Fi SSID, password | empty | Network for updates over Wi-Fi; an empty SSID turns Wi-Fi off |
 | Hostname | cube | Answers at `http://cube.local/` |
 | Update token | empty | Updates need `Authorization: Bearer <token>`; empty lets anyone on the network update |
-| Link with other cubes | on | Double taps change the colour of every linked cube, see [Linked cubes](#linked-cubes), and knocked together two cubes share their fluid, see [Pouring between cubes](#pouring-between-cubes) |
+| Link with other cubes | on | Double taps change the preset of every linked cube, see [Linked cubes](#linked-cubes), and knocked together two cubes share their fluid, see [Pouring between cubes](#pouring-between-cubes) |
 | Channel without Wi-Fi | 1 | Link channel when no Wi-Fi SSID is set |
 | Knock threshold | 500 mg | Jolt that counts as a knock; lower it if knocking the cubes together goes unnoticed |
 
@@ -265,12 +266,15 @@ The particle count and colour are in [`main/core/config.h`](main/core/config.h).
 ```mermaid
 flowchart LR
     IMU[BMI160 FIFO<br/>200 Hz] --> MF[motion filter]
-    TAP[BMI160 tap engine] -->|double tap: random hue| FB
+    TAP[BMI160 tap engine] -->|double tap: next preset| FB
     TAP -->|hue| NOW[ESP-NOW<br/>other cubes]
     NOW -->|hue| FB
     NOW <-->|fluid through a portal| FX
     MF -->|gravity + amplified motion| FX[fluid step]
     IMU -->|gyro, integrated| FX
+    MIC[INMP441<br/>16 kHz] --> SND[beats, bass and treble<br/>core 1]
+    SND -->|push on every beat| FX
+    SND -->|hue| FB
     FX --> FB[frame builder]
     FB -->|queue| LED[LED task<br/>core 1, led_strip]
 ```
@@ -297,9 +301,9 @@ acceleration above the threshold, after at least 30 ms of stillness,
 counts as a tap, and the 50 ms after it belong to the same tap; a second
 tap within 375 ms latches a double tap and drives INT1 high. The main
 loop checks the pin once a frame, and only when it is high reads and
-clears the interrupt over SPI; it answers with a random hue at least 60° from the current
-one. Shaking never has the stillness, so it does not
-change the colour. Every hue's channels add up to 60/255, so the cube
+clears the interrupt over SPI; it answers with the next preset: green,
+blue, purple, red, orange, sound, and green again. Shaking never has the
+stillness, so it does not change the preset. Every hue's channels add up to 60/255, so the cube
 draws the same current in any colour.
 
 **Fluid.** An incompressible FLIP fluid: inviscid Navier-Stokes on a
@@ -314,10 +318,41 @@ outflow, so the fluid keeps its volume. A voxel lights once the particle
 density at its centre reaches 1.2 and goes dark below 0.4, so a settled
 surface does not flicker. A step takes ~14 ms on the ESP32-S3.
 
+### Sound preset
+
+Double-tap past orange and the fluid dances. Every beat throws it up,
+against gravity, whichever way up the cube is; harder beats throw it
+higher. More bass than usual in the music turns the colour towards red,
+more treble towards blue. When it is quiet the fluid just flows, and its
+colour drifts once round the colour wheel in a minute.
+
+- **Beats.** Two filters split the sound into bass (below about 150 Hz) and
+  treble (above about 2 kHz) every 8 ms. A beat is the bass rising well
+  above its average of the last second or two, so the volume does not
+  matter. The cube also looks for a rhythm, 60 to 187 beats a minute: once
+  the bass repeats steadily, it adds up the repeats and takes the strongest
+  rise in each as the beat. That picks the kick out of a fast rolling
+  bassline, as in psychedelic trance at 140 beats a minute. With a bassline
+  as loud as the kick it can settle on a bass note instead, still in tempo.
+- **Knocks.** Beats are ignored for 0.4 s after a knock and while the cube
+  is being moved, as the microphone hears the handling too.
+- **Core.** The microphone runs in this preset only, on core 1, so the
+  physics keeps its time.
+
+At startup the cube listens for a moment. If the microphone does not
+answer, the log says which wire to check and the double tap skips this
+preset. The log also shows the sound level and beats every 100 frames.
+
+The constants are in [`main/core/sound.c`](main/core/sound.c) and
+[`main/core/dance.c`](main/core/dance.c). They are tuned on computed music;
+beat detection through the enclosure is not yet tested on a cube.
+
 ## Linked cubes
 
-Cubes in range of each other change colour together: a double tap on one
-picks the new hue on all of them. Each cube broadcasts its new hue over
+Cubes in range of each other change preset together: a double tap on one
+picks the next preset on all of them. In the sound preset each cube listens
+with its own microphone; one without keeps its colour. All cubes need
+firmware with the same presets. Each cube broadcasts its new preset, as a hue, over
 [ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/network/esp_now.html),
 Espressif's connectionless Wi-Fi packets, so there is no pairing and no
 router in the path; any number of cubes join in.
@@ -326,7 +361,7 @@ router in the path; any number of cubes join in.
 sequenceDiagram
     participant A as Cube A
     participant B as Cube B
-    A->>A: double tap: new hue
+    A->>A: double tap: next preset
     A--)B: hue, sequence n (3 times)
     B->>B: first copy of n: take the hue
 ```
@@ -423,10 +458,12 @@ viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
 | `main/main.c` | Main loop on core 0, LED task on core 1 |
 | `main/ota.c` | Wi-Fi, mDNS and the update server on core 1; keeps or rolls back a new image |
 | `main/link.c` | ESP-NOW link to other cubes: broadcasts double taps and knocks, and carries the fluid between two cubes |
+| `main/listen.c` | Listens to the microphone on core 1 for the sound preset |
+| `main/inmp441.c` | INMP441 over I2S |
 | `main/telemetry.c` | The last frames' records for `/telemetry` |
 | `main/bmi160.c` | BMI160 over SPI: setup, FIFO reads, double taps |
 | `main/ws2812.c` | WS2812 chain through the `espressif/led_strip` component (RMT) |
-| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, knocks, the portal between two cubes |
+| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, knocks, the portal between two cubes, presets, beat detection and the dance |
 | `tools/telemetry.py` | Records the telemetry of several cubes |
 | `test/host/` | Unity tests for `main/core`, run on the host |
 | `case/` | Enclosure: generator, STLs and 3D viewers |

@@ -10,7 +10,7 @@
 #define LED_COUNT (6 * CUBE_SIZE * CUBE_SIZE)
 
 /* Fluid: half the cube full at two particles per voxel, starting green. A
- * double tap picks a random hue; its channels always add up to
+ * double tap picks the next preset (preset.h); a hue's channels always add up to
  * FLUID_LEVEL, so every colour draws the current of one channel at
  * 60/255, a fraction of white's. */
 #define FLUID_PARTICLES_PER_CELL 2

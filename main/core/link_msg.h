@@ -2,7 +2,8 @@
  *
  * A message starts with the tag "GC", a version and a type.
  *
- *   LINK_HUE     the sender's fluid changed to this hue (a double tap)
+ *   LINK_HUE     the sender changed to this hue, or to the sound preset
+ *                (a double tap)
  *   LINK_KNOCK   the sender was knocked: its jolt and gravity
  *   LINK_PORTAL  fluid and state between two cubes, laid out in portal.c
  *
@@ -30,7 +31,7 @@ typedef enum {
 typedef struct {
     link_type_t type;
     uint16_t seq;   /* the same for every repeat of one message */
-    uint16_t value; /* LINK_HUE: hue in degrees, 0..359 */
+    uint16_t value; /* LINK_HUE: hue in degrees, 0..359, or PRESET_SOUND_HUE */
 } link_msg_t;
 
 /* The type of a packet, LINK_NONE for anything that is not one of ours. */

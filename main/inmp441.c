@@ -37,6 +37,11 @@ esp_err_t inmp441_init(int sck, int ws, int sd)
     /* The microphone lets go of the line in the other slot. Pulled down, it
      * reads as zeros there, and all the time with no microphone. */
     ESP_RETURN_ON_ERROR(gpio_set_pull_mode(sd, GPIO_PULLDOWN_ONLY), TAG, "pull-down");
+    return inmp441_start();
+}
+
+esp_err_t inmp441_start(void)
+{
     ESP_RETURN_ON_ERROR(i2s_channel_enable(s_rx), TAG, "enable");
     vTaskDelay(pdMS_TO_TICKS(STARTUP_MS));
 
@@ -46,6 +51,11 @@ esp_err_t inmp441_init(int sck, int ws, int sd)
         ESP_RETURN_ON_ERROR(inmp441_read(drop, 128), TAG, "start-up");
     }
     return ESP_OK;
+}
+
+esp_err_t inmp441_stop(void)
+{
+    return i2s_channel_disable(s_rx);
 }
 
 esp_err_t inmp441_read(int32_t *slots, int frames)

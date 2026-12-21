@@ -9,7 +9,7 @@
 /* Cube-to-cube link over ESP-NOW.
  *
  * Every cube broadcasts on its Wi-Fi channel and listens for the others,
- * with no pairing: a double tap on one cube sends its new hue, and every
+ * with no pairing: a double tap on one cube sends its new preset, and every
  * other cube in range on the same channel takes it up. Knocks are broadcast
  * too, and two cubes that knocked together send each other their fluid
  * (core/portal.h). With Wi-Fi set up the cubes use the network's channel;
@@ -23,7 +23,7 @@
 /* Brings ESP-NOW up on the running Wi-Fi interface. Called from ota.c. */
 void link_start(void);
 
-/* Tells the other cubes this cube's new hue. */
+/* Tells the other cubes this cube's new hue, or PRESET_SOUND_HUE. */
 void link_send_hue(uint32_t hue);
 
 /* Tells the other cubes this cube was knocked (portal_knock_t). */

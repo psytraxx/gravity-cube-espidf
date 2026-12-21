@@ -114,7 +114,7 @@ void link_send_hue(uint32_t hue)
     if (!is_up()) {
         return;
     }
-    const link_msg_t m = {.type = LINK_HUE, .seq = ++s_seq, .value = (uint16_t)(hue % 360)};
+    const link_msg_t m = {.type = LINK_HUE, .seq = ++s_seq, .value = (uint16_t)hue};
     uint8_t buf[LINK_MSG_SIZE];
     broadcast(buf, link_encode(&m, buf));
 }

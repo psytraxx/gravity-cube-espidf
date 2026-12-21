@@ -22,13 +22,16 @@
 #include "freertos/task.h"
 #include "motion.h"
 #include "bmi160.h"
+#include "dance.h"
 #include "inmp441.h"
 #include "knock.h"
 #include "link.h"
+#include "listen.h"
 #include "mic_level.h"
 #include "ota.h"
 #include "panel.h"
 #include "portal.h"
+#include "preset.h"
 #include "sdkconfig.h"
 #include "telemetry.h"
 #include "view.h"
@@ -124,6 +127,7 @@ static void pack_milli(int16_t out[3], vec3_t v)
 static portal_t s_portal;
 static knock_t s_knock;
 static int64_t s_opened_ms;
+static int64_t s_knocked_ms;
 
 /* Limits on the acceleration besides gravity and the rotation rate: above
  * the first pair the cube is being moved, below the second it is still.
@@ -189,6 +193,7 @@ static void portal_find_knock(const imu_sample_t *samples, int n, vec3_t gravity
         return;
     }
     s_frame.flags |= TELEMETRY_KNOCK;
+    s_knocked_ms = now_ms();
     pack_milli(s_frame.jolt, jolt);
     /* The tap engine misses some double taps. Checked before this knock can
      * open a portal, so the pair that opens one does not sort it. */
@@ -274,6 +279,55 @@ static void portal_log(const fluid_t *fluid, uint32_t loops)
     }
 }
 
+/* The microphone hears a knock on the case; ignore beats for this long. */
+#define KNOCK_DEAF_MS 400
+
+static int s_preset; /* PRESET_OTHER for a hue off the list */
+static dance_t s_dance;
+
+/* Change to a hue, or with PRESET_SOUND_HUE to the sound preset. False
+ * without a microphone for that. */
+static bool set_preset(uint32_t value, uint32_t *hue)
+{
+    const int preset = preset_find(value);
+    if (preset == PRESET_SOUND) {
+        if (!listen_ready()) {
+            return false;
+        }
+        dance_start(&s_dance, *hue);
+    } else {
+        *hue = value;
+    }
+    s_preset = preset;
+    listen_set(preset == PRESET_SOUND);
+    return true;
+}
+
+/* The sound preset's part of a step: sets the hue and returns the
+ * acceleration to add. */
+static vec3_t dance(vec3_t gravity, uint32_t *hue, uint32_t loops)
+{
+    if (s_preset != PRESET_SOUND) {
+        return v3(0.0f, 0.0f, 0.0f);
+    }
+    const sound_reading_t r = listen_read();
+    const bool hold = s_portal.moving || now_ms() - s_knocked_ms < KNOCK_DEAF_MS;
+    const vec3_t push = dance_step(&s_dance, &r, gravity, hold);
+    if (s_portal.state != PORTAL_APART && !s_portal.leader) {
+        s_dance.hue = (float)*hue; /* the other cube sets the colour */
+    } else {
+        *hue = (uint32_t)s_dance.hue % 360;
+    }
+    s_frame.bass = (int8_t)clampf(r.bass_db, INT8_MIN, 0.0f);
+    s_frame.treble = (int8_t)clampf(r.treble_db, INT8_MIN, 0.0f);
+    s_frame.beat = r.beat < 0.0f ? 0 : (uint8_t)(1.0f + 100.0f * r.beat);
+    if (loops % LOG_EVERY == 0) {
+        ESP_LOGI(TAG, "Sound: bass %.0f dB, treble %.0f dB, balance %.1f, %d beats so far%s",
+                 r.bass_db, r.treble_db, r.balance, s_dance.beats, r.quiet ? ", quiet" : "");
+    }
+    return push;
+}
+
 #if CONFIG_CUBE_ASSEMBLY_PATTERN
 /* Show the assembly pattern for good. The image counts as working once
  * the pattern is out, so updates over Wi-Fi keep it. */
@@ -357,6 +411,7 @@ void app_main(void)
     mic_test();
 #endif
 
+    listen_start();
     bool have_imu = bmi160_init() == ESP_OK;
     if (!have_imu) {
         ESP_LOGW(TAG, "No BMI160: check the wiring (README.md#wiring). "
@@ -367,7 +422,7 @@ void app_main(void)
     static fluid_t fluid;
     fluid_init(&fluid);
     fluid_populate(&fluid, FLUID_PARTICLES);
-    ESP_LOGI(TAG, "%d fluid particles; double-tap the cube to change colour", FLUID_PARTICLES);
+    ESP_LOGI(TAG, "%d fluid particles; double-tap the cube for the next preset", FLUID_PARTICLES);
     uint32_t hue = FLUID_HUE;
 
     motion_filter_t motion;
@@ -400,10 +455,10 @@ void app_main(void)
             double_tap = false;
         }
         if (double_tap) {
-            /* At least 60 degrees from the last hue, so the change shows. */
-            hue = (hue + 60 + esp_random() % 241) % 360;
-            ESP_LOGI(TAG, "Double tap: hue %lu", (unsigned long)hue);
-            link_send_hue(hue);
+            const uint32_t value = preset_hue(preset_next(s_preset, listen_ready()));
+            set_preset(value, &hue);
+            ESP_LOGI(TAG, "Double tap: %s", preset_name(s_preset));
+            link_send_hue(value);
         }
 
         /* Every sample since the last frame: the gyro is integrated over
@@ -428,8 +483,9 @@ void app_main(void)
                 portal_event(&e, &fluid, &hue);
                 continue;
             }
-            hue = e.value;
-            ESP_LOGI(TAG, "Hue %lu from another cube (%d dBm)", (unsigned long)hue, e.rssi);
+            const bool ok = set_preset(e.value, &hue);
+            ESP_LOGI(TAG, "Hue %u (%s) from another cube (%d dBm)%s", e.value,
+                     preset_name(preset_find(e.value)), e.rssi, ok ? "" : ": no microphone");
         }
 
         const int64_t start = esp_timer_get_time();
@@ -437,7 +493,7 @@ void app_main(void)
         fluid_set_rotation(&fluid, imu.rotation);
         const vec3_t accel = motion_filter_apply(&motion, imu.accel, imu.rotation);
         portal_update(&s_portal, &fluid, motion.gravity, now_ms());
-        fluid_step(&fluid, accel);
+        fluid_step(&fluid, v3_add(accel, dance(motion.gravity, &hue, loops)));
         s_main_at = AT_SEND;
         static uint8_t packet[PORTAL_PACKET_MAX];
         const size_t len = portal_send(&s_portal, &fluid, hue, packet);
