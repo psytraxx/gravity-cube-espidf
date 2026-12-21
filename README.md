@@ -3,8 +3,8 @@
 Firmware for an 8x8x8 LED cube whose particles fall the way the cube is
 tilted. Tilt it and the fluid flows downhill; shake it and the fluid
 sloshes; spin it and the fluid swirls against the spin and out to the
-walls. A double tap steps through the presets, five colours and one that
-dances to music, on this cube and every linked cube in range. Knock two cubes together and the fluid pours
+walls. A double tap steps through the presets, five colours and one
+whose colours move to the bass of the music, on this cube and every linked cube in range. Knock two cubes together and the fluid pours
 from one into the other.
 
 It runs on an ESP32-S3 (ESP32-S3 SuperMini) with a BMI160 IMU and
@@ -198,7 +198,7 @@ monitor logs once Wi-Fi is up. Two more pages help to see what a cube does:
 - `/log`: the startup messages and the latest log lines.
 - `/telemetry`: a CSV line for each of the last 400 frames, about 7 s, with
   the motion sensor's readings, knocks, the portal, particle counts,
-  timings, and in the sound preset the bass and treble levels and the beats. `tools/telemetry.py 60 cube1.local cube2.local` records several
+  timings, and in the sound preset the bass level and the beats. `tools/telemetry.py 60 cube1.local cube2.local` records several
   cubes for a minute on one clock and prints a timeline of events.
 
 They need no token, so anyone on the network can read them, the Wi-Fi name
@@ -272,9 +272,8 @@ flowchart LR
     NOW <-->|fluid through a portal| FX
     MF -->|gravity + amplified motion| FX[fluid step]
     IMU -->|gyro, integrated| FX
-    MIC[INMP441<br/>16 kHz] --> SND[beats, bass and treble<br/>core 1]
-    SND -->|push on every beat| FX
-    SND -->|hue| FB
+    MIC[INMP441<br/>16 kHz] --> SND[bass and beats<br/>core 1]
+    SND -->|palette| FB
     FX --> FB[frame builder]
     FB -->|queue| LED[LED task<br/>core 1, led_strip]
 ```
@@ -320,31 +319,39 @@ surface does not flicker. A step takes ~14 ms on the ESP32-S3.
 
 ### Sound preset
 
-Double-tap past orange and the fluid dances. Every beat throws it up,
-against gravity, whichever way up the cube is; harder beats throw it
-higher. More bass than usual in the music turns the colour towards red,
-more treble towards blue. When it is quiet the fluid just flows, and its
-colour drifts once round the colour wheel in a minute.
+Double-tap past orange and the bass of the music plays with the colours.
+Bands of colour flow through the fluid: rings out of a point that wanders
+around inside the cube, crossed by a wave along an axis that keeps turning.
 
-- **Beats.** Two filters split the sound into bass (below about 150 Hz) and
-  treble (above about 2 kHz) every 8 ms. A beat is the bass rising well
+- **Bass** makes the bands run faster and spread over more of the colour
+  wheel.
+- **Every beat** swings all of them on by 137.5°, so the next beats all
+  bring other colours.
+- **Quiet** leaves a few neighbouring colours that drift slowly.
+
+The fluid itself moves as in any other preset, and the LEDs draw the same
+current in every colour. While fluid pours between two cubes the bands keep to
+fewer colours, so the two fluids stay apart to the eye.
+
+How it hears the music:
+
+- **Beats.** A filter keeps the bass, below about 150 Hz, and measures it
+  every 8 ms. A beat is the bass rising well
   above its average of the last second or two, so the volume does not
   matter. The cube also looks for a rhythm, 60 to 187 beats a minute: once
   the bass repeats steadily, it adds up the repeats and takes the strongest
   rise in each as the beat. That picks the kick out of a fast rolling
   bassline, as in psychedelic trance at 140 beats a minute. With a bassline
   as loud as the kick it can settle on a bass note instead, still in tempo.
-- **Knocks.** Beats are ignored for 0.4 s after a knock and while the cube
-  is being moved, as the microphone hears the handling too.
 - **Core.** The microphone runs in this preset only, on core 1, so the
   physics keeps its time.
 
 At startup the cube listens for a moment. If the microphone does not
 answer, the log says which wire to check and the double tap skips this
-preset. The log also shows the sound level and beats every 100 frames.
+preset. The log also shows the bass level and beats every 100 frames.
 
 The constants are in [`main/core/sound.c`](main/core/sound.c) and
-[`main/core/dance.c`](main/core/dance.c). They are tuned on computed music;
+[`main/core/palette.c`](main/core/palette.c). They are tuned on computed music;
 beat detection through the enclosure is not yet tested on a cube.
 
 ## Linked cubes
@@ -463,7 +470,7 @@ viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
 | `main/telemetry.c` | The last frames' records for `/telemetry` |
 | `main/bmi160.c` | BMI160 over SPI: setup, FIFO reads, double taps |
 | `main/ws2812.c` | WS2812 chain through the `espressif/led_strip` component (RMT) |
-| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, knocks, the portal between two cubes, presets, beat detection and the dance |
+| `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, knocks, the portal between two cubes, presets, beat detection and the sound palette |
 | `tools/telemetry.py` | Records the telemetry of several cubes |
 | `test/host/` | Unity tests for `main/core`, run on the host |
 | `case/` | Enclosure: generator, STLs and 3D viewers |

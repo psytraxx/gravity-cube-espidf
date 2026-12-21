@@ -8,13 +8,10 @@
 /* One-pole filter coefficients, 1 - exp(-2 pi f / rate). */
 #define COEF_30HZ  0.0117f
 #define COEF_150HZ 0.0572f
-#define COEF_2KHZ  0.5441f
 
 /* Shares of a new value per hop, 1 - exp(-8 ms / time). */
 #define SMOOTH_30MS   0.234f
-#define SMOOTH_300MS  0.0263f
 #define SMOOTH_1500MS 0.0053f
-#define SMOOTH_15S    0.00053f
 
 /* Hops until the averages mean something. */
 #define WARM_UP 40
@@ -55,8 +52,10 @@
 #define RISE_OF_MEAN 0.12f
 #define RISE_FALL    0.997f /* of the largest, per hop */
 
-/* A tilt this far from its average is all bass or all treble. */
-#define BALANCE_DB 8.0f
+/* Of the loudest bass, per hop: half in 6 s. */
+#define AMP_FALL 0.9991f
+/* This much of the average bass counts as none. */
+#define BASS_FLOOR 0.6f
 
 static float decibels(float energy)
 {
@@ -81,6 +80,7 @@ static bool rhythm_step(sound_t *s)
     s->amps[n % SOUND_RISE] = amp;
     const float rise = amp - low;
     s->amp_mean += SMOOTH_1500MS * (amp - s->amp_mean);
+    s->amp_peak = fmaxf(amp, AMP_FALL * s->amp_peak);
     s->rise_peak = fmaxf(rise, RISE_FALL * s->rise_peak);
 
     /* How well the rises match themselves one lag earlier, for every lag
@@ -122,37 +122,29 @@ void sound_init(sound_t *s)
 
 sound_reading_t sound_add(sound_t *s, const int32_t slots[2 * SOUND_HOP])
 {
-    float bass = 0.0f, treble = 0.0f, all = 0.0f;
+    float bass = 0.0f, all = 0.0f;
     for (int i = 0; i < SOUND_HOP; i++) {
         const float raw = (float)(slots[2 * i] >> 8) / 8388608.0f;
         s->dc += COEF_30HZ * (raw - s->dc);
         const float x = raw - s->dc;
         s->low[0] += COEF_150HZ * (x - s->low[0]);
         s->low[1] += COEF_150HZ * (s->low[0] - s->low[1]);
-        s->high[0] += COEF_2KHZ * (x - s->high[0]);
-        const float h = x - s->high[0];
-        s->high[1] += COEF_2KHZ * (h - s->high[1]);
-        const float t = h - s->high[1];
         bass += s->low[1] * s->low[1];
-        treble += t * t;
         all += x * x;
     }
     s->bass += SMOOTH_30MS * (bass / SOUND_HOP - s->bass);
-    s->treble += SMOOTH_30MS * (treble / SOUND_HOP - s->treble);
     s->all += SMOOTH_30MS * (all / SOUND_HOP - s->all);
 
-    const float bass_db = decibels(s->bass), treble_db = decibels(s->treble);
-    const float all_db = decibels(s->all), tilt = treble_db - bass_db;
-    sound_reading_t r = {.bass_db = bass_db, .treble_db = treble_db, .beat = -1.0f, .quiet = true};
+    const float bass_db = decibels(s->bass), all_db = decibels(s->all);
+    sound_reading_t r = {.bass_db = bass_db, .beat = -1.0f, .quiet = true};
     if (s->hops < WARM_UP) {
         s->hops++;
         s->bass_mean_db = bass_db;
-        s->tilt = s->tilt_mean = tilt;
         s->peak_db = s->floor_db = all_db;
         s->since_beat = QUIET_HOPS;
         s->armed = true;
         const float amp = sqrtf(s->bass);
-        s->amp_mean = amp;
+        s->amp_mean = s->amp_peak = amp;
         for (int i = 0; i < SOUND_RISE; i++) {
             s->amps[i] = amp;
         }
@@ -183,9 +175,8 @@ sound_reading_t sound_add(sound_t *s, const int32_t slots[2 * SOUND_HOP])
     r.quiet = s->peak_db < SILENCE_DB ||
               (s->since_beat > QUIET_HOPS && s->peak_db - s->floor_db < QUIET_SWING_DB);
     if (!r.quiet) {
-        s->tilt += SMOOTH_300MS * (tilt - s->tilt);
-        s->tilt_mean += SMOOTH_15S * (s->tilt - s->tilt_mean);
+        const float none = BASS_FLOOR * s->amp_mean;
+        r.bass = clampf((sqrtf(s->bass) - none) / (s->amp_peak - none + 1e-9f), 0.0f, 1.0f);
     }
-    r.balance = clampf((s->tilt - s->tilt_mean) / BALANCE_DB, -1.0f, 1.0f);
     return r;
 }

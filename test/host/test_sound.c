@@ -41,13 +41,13 @@ static float rolling_bass(float since, float bpm)
 
 typedef struct {
     int beats, on_time, quiet_hops, hops; /* on time: within 90 ms of a kick */
-    float strongest, balance;
+    float strongest, bass_low, bass_high;
 } heard_t;
 
 /* Play for some seconds. */
 static heard_t play(music_t m, float seconds)
 {
-    heard_t h = {.strongest = -1.0f};
+    heard_t h = {.strongest = -1.0f, .bass_low = 1.0f};
     const int hops = (int)(seconds * SOUND_RATE_HZ / SOUND_HOP);
     for (int hop = 0; hop < hops; hop++) {
         int32_t slots[2 * SOUND_HOP] = {0};
@@ -69,7 +69,8 @@ static heard_t play(music_t m, float seconds)
         h.strongest = fmaxf(h.strongest, r.beat);
         h.quiet_hops += r.quiet;
         h.hops++;
-        h.balance = r.balance;
+        h.bass_low = fminf(h.bass_low, r.bass);
+        h.bass_high = fmaxf(h.bass_high, r.bass);
     }
     return h;
 }
@@ -159,18 +160,20 @@ static void test_quiet_again_after_the_music(void)
     TEST_ASSERT_EQUAL_INT(h.hops, h.quiet_hops);
 }
 
-/* The balance shows a change from what is usual in this music. */
-static void test_balance_follows_bass_and_treble(void)
+/* The bass level swings with every kick, at any volume. */
+static void test_bass_level_follows_the_kick(void)
 {
-    const music_t usual = {.kick = 0.05f, .bassline = 0.01f, .treble = 0.01f, .bpm = 120};
-    play(usual, 20);
-    music_t m = usual;
-    m.treble = 0.1f;
-    TEST_ASSERT_TRUE(play(m, 1.5f).balance > 0.5f);
-    play(usual, 20);
-    m = usual;
-    m.treble = 0.001f;
-    TEST_ASSERT_TRUE(play(m, 1.5f).balance < -0.5f);
+    const float volumes[] = {0.003f, 0.3f};
+    for (int i = 0; i < 2; i++) {
+        setUp();
+        const music_t m = {.kick = volumes[i], .rolling = 0.4f * volumes[i], .bpm = 140};
+        play(m, 8);
+        const heard_t h = play(m, 10);
+        TEST_ASSERT_TRUE(h.bass_high > 0.9f);
+        TEST_ASSERT_TRUE(h.bass_low < 0.2f);
+    }
+    setUp();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, play((music_t){.noise = 0.02f}, 10).bass_high);
 }
 
 int main(void)
@@ -182,6 +185,6 @@ int main(void)
     RUN_TEST(test_fast_trance);
     RUN_TEST(test_steady_sounds_are_quiet);
     RUN_TEST(test_quiet_again_after_the_music);
-    RUN_TEST(test_balance_follows_bass_and_treble);
+    RUN_TEST(test_bass_level_follows_the_kick);
     return UNITY_END();
 }

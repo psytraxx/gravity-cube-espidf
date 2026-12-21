@@ -16,7 +16,7 @@ _Static_assert(SOUND_RATE_HZ == INMP441_RATE_HZ, "the filters are made for one r
 #define RETRY_MS   1000
 
 static const sound_reading_t SILENCE = {
-    .bass_db = MIC_SILENCE_DB, .treble_db = MIC_SILENCE_DB, .beat = -1.0f, .quiet = true};
+    .bass_db = MIC_SILENCE_DB, .beat = -1.0f, .quiet = true};
 
 static TaskHandle_t s_task;
 static volatile bool s_ready, s_on;

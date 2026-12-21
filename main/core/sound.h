@@ -1,7 +1,6 @@
-/* What the microphone hears: beats, and the balance of bass and treble.
+/* What the microphone hears: the bass and its beats.
  *
- * Two filters split the sound into bass (below about 150 Hz) and treble
- * (above about 2 kHz). A beat is the bass rising well above its own average
+ * A filter keeps the bass, below about 150 Hz. A beat is the bass rising well above its own average
  * of the last second or two, so loud and soft music work alike. Once the
  * rises repeat steadily, as in dance music, a beat is the strongest one of
  * each repeat, so a kick stands out from a loud, fast bassline. */
@@ -21,24 +20,23 @@
 #define SOUND_RISE    8   /* hops a rise is measured over */
 
 typedef struct {
-    float bass_db, treble_db; /* levels in dB below full scale */
-    float balance;            /* -1 more bass than usual .. 1 more treble */
-    float beat;               /* strength 0..1 of a new beat, negative: none */
-    bool quiet;               /* nothing but steady noise */
+    float bass_db; /* level in dB below full scale */
+    float bass;    /* 0..1: against the usual and the loudest bass lately */
+    float beat;    /* strength 0..1 of a new beat, negative: none */
+    bool quiet;    /* nothing but steady noise */
 } sound_reading_t;
 
 typedef struct {
-    float dc, low[2], high[2]; /* filter states */
-    float bass, treble, all;   /* smoothed energies */
+    float dc, low[2]; /* filter states */
+    float bass, all;  /* smoothed energies */
     float bass_mean_db;
-    float tilt, tilt_mean; /* treble against bass, in dB */
     float peak_db, floor_db;
     int hops;       /* since the start, up to the end of the warm-up */
     int since_beat; /* hops */
     bool armed;     /* the bass fell back since the last beat */
 
     /* The rhythm of the bass, all in amplitudes. */
-    float amps[SOUND_RISE], amp_mean;
+    float amps[SOUND_RISE], amp_mean, amp_peak;
     float rises[SOUND_RING], rise_mean, rise_peak, power;
     float match[SOUND_LAGS]; /* of the rises with those one lag earlier */
     float fold[SOUND_RING];  /* rises added up over the beats before */

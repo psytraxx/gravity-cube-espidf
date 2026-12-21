@@ -36,14 +36,15 @@ typedef struct {
     uint16_t particles, guests;
     uint16_t physics_us, frame_us;
     uint16_t hue;
-    int8_t bass, treble; /* sound preset: levels, dB */
-    uint8_t beat;        /* strength of a beat in percent, plus 1; 0: none */
+    int8_t bass_db; /* sound preset: level, dB */
+    uint8_t bass;   /* against the loudest lately, percent */
+    uint8_t beat;   /* strength of a beat in percent, plus 1; 0: none */
 } telemetry_t;
 
 #define TELEMETRY_COLUMNS                                                                          \
     "seq,ms,ax_mg,ay_mg,az_mg,gx_mg,gy_mg,gz_mg,rx_mrad,ry_mrad,rz_mrad,jump_mg,jx_mg,jy_mg,"      \
     "jz_mg,flags,state,face,agree_pct,open,packets,rssi,batch,particles,guests,physics_us,"        \
-    "frame_us,hue,bass_db,treble_db,beat\n"
+    "frame_us,hue,bass_db,bass_pct,beat\n"
 
 /* Keeps a record and numbers it. Main loop only. */
 void telemetry_add(telemetry_t *t);

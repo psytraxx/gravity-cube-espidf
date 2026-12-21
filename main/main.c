@@ -22,13 +22,13 @@
 #include "freertos/task.h"
 #include "motion.h"
 #include "bmi160.h"
-#include "dance.h"
 #include "inmp441.h"
 #include "knock.h"
 #include "link.h"
 #include "listen.h"
 #include "mic_level.h"
 #include "ota.h"
+#include "palette.h"
 #include "panel.h"
 #include "portal.h"
 #include "preset.h"
@@ -127,7 +127,6 @@ static void pack_milli(int16_t out[3], vec3_t v)
 static portal_t s_portal;
 static knock_t s_knock;
 static int64_t s_opened_ms;
-static int64_t s_knocked_ms;
 
 /* Limits on the acceleration besides gravity and the rotation rate: above
  * the first pair the cube is being moved, below the second it is still.
@@ -193,7 +192,6 @@ static void portal_find_knock(const imu_sample_t *samples, int n, vec3_t gravity
         return;
     }
     s_frame.flags |= TELEMETRY_KNOCK;
-    s_knocked_ms = now_ms();
     pack_milli(s_frame.jolt, jolt);
     /* The tap engine misses some double taps. Checked before this knock can
      * open a portal, so the pair that opens one does not sort it. */
@@ -279,11 +277,12 @@ static void portal_log(const fluid_t *fluid, uint32_t loops)
     }
 }
 
-/* The microphone hears a knock on the case; ignore beats for this long. */
-#define KNOCK_DEAF_MS 400
-
 static int s_preset; /* PRESET_OTHER for a hue off the list */
-static dance_t s_dance;
+static palette_t s_palette;
+
+/* Fewer colours while a portal is open, so the two fluids, in opposite
+ * hues, stay apart to the eye. */
+#define PORTAL_SPREAD 0.4f
 
 /* Change to a hue, or with PRESET_SOUND_HUE to the sound preset. False
  * without a microphone for that. */
@@ -294,7 +293,7 @@ static bool set_preset(uint32_t value, uint32_t *hue)
         if (!listen_ready()) {
             return false;
         }
-        dance_start(&s_dance, *hue);
+        palette_start(&s_palette, *hue);
     } else {
         *hue = value;
     }
@@ -303,29 +302,31 @@ static bool set_preset(uint32_t value, uint32_t *hue)
     return true;
 }
 
-/* The sound preset's part of a step: sets the hue and returns the
- * acceleration to add. */
-static vec3_t dance(vec3_t gravity, uint32_t *hue, uint32_t loops)
+/* The sound preset's part of a frame: sets the hue and returns the palette,
+ * NULL in any other preset. */
+static const palette_t *sound_colours(uint32_t *hue, uint32_t loops)
 {
     if (s_preset != PRESET_SOUND) {
-        return v3(0.0f, 0.0f, 0.0f);
+        return NULL;
     }
     const sound_reading_t r = listen_read();
-    const bool hold = s_portal.moving || now_ms() - s_knocked_ms < KNOCK_DEAF_MS;
-    const vec3_t push = dance_step(&s_dance, &r, gravity, hold);
-    if (s_portal.state != PORTAL_APART && !s_portal.leader) {
-        s_dance.hue = (float)*hue; /* the other cube sets the colour */
-    } else {
-        *hue = (uint32_t)s_dance.hue % 360;
+    palette_step(&s_palette, &r);
+    if (s_portal.state != PORTAL_APART) {
+        s_palette.spread *= PORTAL_SPREAD;
     }
-    s_frame.bass = (int8_t)clampf(r.bass_db, INT8_MIN, 0.0f);
-    s_frame.treble = (int8_t)clampf(r.treble_db, INT8_MIN, 0.0f);
+    if (s_portal.state != PORTAL_APART && !s_portal.leader) {
+        s_palette.hue = (float)*hue; /* the other cube sets the colour */
+    } else {
+        *hue = (uint32_t)s_palette.hue % 360;
+    }
+    s_frame.bass_db = (int8_t)clampf(r.bass_db, INT8_MIN, 0.0f);
+    s_frame.bass = (uint8_t)(100.0f * r.bass);
     s_frame.beat = r.beat < 0.0f ? 0 : (uint8_t)(1.0f + 100.0f * r.beat);
     if (loops % LOG_EVERY == 0) {
-        ESP_LOGI(TAG, "Sound: bass %.0f dB, treble %.0f dB, balance %.1f, %d beats so far%s",
-                 r.bass_db, r.treble_db, r.balance, s_dance.beats, r.quiet ? ", quiet" : "");
+        ESP_LOGI(TAG, "Sound: bass %.0f dB, %d beats so far%s", r.bass_db, s_palette.beats,
+                 r.quiet ? ", quiet" : "");
     }
-    return push;
+    return &s_palette;
 }
 
 #if CONFIG_CUBE_ASSEMBLY_PATTERN
@@ -493,7 +494,7 @@ void app_main(void)
         fluid_set_rotation(&fluid, imu.rotation);
         const vec3_t accel = motion_filter_apply(&motion, imu.accel, imu.rotation);
         portal_update(&s_portal, &fluid, motion.gravity, now_ms());
-        fluid_step(&fluid, v3_add(accel, dance(motion.gravity, &hue, loops)));
+        fluid_step(&fluid, accel);
         s_main_at = AT_SEND;
         static uint8_t packet[PORTAL_PACKET_MAX];
         const size_t len = portal_send(&s_portal, &fluid, hue, packet);
@@ -502,7 +503,8 @@ void app_main(void)
         }
         const int64_t physics_us = esp_timer_get_time() - start;
 
-        view_frame(&fluid, hue, &frame);
+        const palette_t *palette = sound_colours(&hue, loops);
+        view_frame(&fluid, hue, palette, &frame);
         s_main_at = AT_FRAME_QUEUE;
         xQueueSend(s_frames, &frame, portMAX_DELAY);
         s_main_at = AT_LOG;
