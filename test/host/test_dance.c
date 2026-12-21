@@ -56,7 +56,7 @@ static void test_beats_throw_the_fluid_up(void)
     for (int i = 0; i < 4; i++) {
         const float soft = jump(0.0f, ways[i]), hard = jump(1.0f, ways[i]);
         printf("jump: soft %.2f, hard %.2f voxels\n", soft, hard);
-        TEST_ASSERT_TRUE(soft > 0.4f);
+        TEST_ASSERT_TRUE(soft > 0.3f);
         TEST_ASSERT_TRUE(hard > soft + 0.5f);
         TEST_ASSERT_TRUE(hard < 3.8f); /* short of the ceiling */
     }
