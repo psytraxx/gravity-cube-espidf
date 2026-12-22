@@ -68,15 +68,26 @@ static bool wifi_enabled(void)
     return CONFIG_CUBE_WIFI_SSID[0] != '\0';
 }
 
+/* Fires reconnect() after `ms`, in place of whatever was set before. */
+static void retry_in(uint32_t ms)
+{
+    esp_timer_stop(s_reconnect_timer);
+    const esp_err_t err = esp_timer_start_once(s_reconnect_timer, ms * 1000ULL);
+    /* Invalid state: another task has just set it, which will do. */
+    if (err != ESP_ERR_INVALID_STATE) {
+        ESP_ERROR_CHECK(err);
+    }
+}
+
 static void join(void)
 {
+    /* Runs out unless an address or an error comes first. Set before
+     * connecting, so that it does not replace the pause after an error. */
+    retry_in(JOIN_TIMEOUT_MS);
     const esp_err_t err = esp_wifi_connect();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Wi-Fi connect: %s", esp_err_to_name(err));
     }
-    /* Runs out unless an address or an error comes first. */
-    esp_timer_stop(s_reconnect_timer);
-    ESP_ERROR_CHECK(esp_timer_start_once(s_reconnect_timer, JOIN_TIMEOUT_MS * 1000ULL));
 }
 
 /* Either the pause after a failed join is over, or a join hangs. */
@@ -87,8 +98,8 @@ static void reconnect(void *arg)
         s_joining = false;
         /* Brings the disconnected event, and with it the next attempt. If
          * it does not, this timer does. */
+        retry_in(RECONNECT_MAX_MS);
         esp_wifi_disconnect();
-        ESP_ERROR_CHECK(esp_timer_start_once(s_reconnect_timer, RECONNECT_MAX_MS * 1000ULL));
         return;
     }
     s_joining = true;
@@ -109,8 +120,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         ESP_LOGW(TAG, "Wi-Fi disconnected (reason %d), retrying in %lu ms", event->reason,
                  (unsigned long)s_reconnect_ms);
         xEventGroupClearBits(s_events, GOT_IP);
-        esp_timer_stop(s_reconnect_timer);
-        ESP_ERROR_CHECK(esp_timer_start_once(s_reconnect_timer, s_reconnect_ms * 1000ULL));
+        retry_in(s_reconnect_ms);
         s_reconnect_ms =
             s_reconnect_ms * 2 > RECONNECT_MAX_MS ? RECONNECT_MAX_MS : s_reconnect_ms * 2;
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {

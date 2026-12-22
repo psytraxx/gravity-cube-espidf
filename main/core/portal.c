@@ -246,6 +246,31 @@ static void correct_geometry(portal_t *p, int64_t now_ms)
     }
 }
 
+/* The free cells the other cube reported, which are numbered along its own
+ * axes, as cells of this cube's face. */
+static uint64_t free_cells_here(const portal_t *p)
+{
+    const turn_t to_them = turn_back(&p->to_me);
+    const int theirs = face_across(&to_them, p->face) / 2, mine = p->face / 2;
+    const float middle = (CUBE_SIZE - 1) / 2.0f;
+    uint64_t cells = 0;
+    for (int v = 0; v < CUBE_SIZE; v++) {
+        for (int u = 0; u < CUBE_SIZE; u++) {
+            if (!(p->their_free & FLUID_FACE_CELL(u, v))) {
+                continue;
+            }
+            float in[3] = {0.0f, 0.0f, 0.0f};
+            in[theirs == 0 ? 1 : 0] = (float)u - middle;
+            in[theirs == 2 ? 1 : 2] = (float)v - middle;
+            const vec3_t c = turn(&p->to_me, v3(in[0], in[1], in[2]));
+            const float out[3] = {c.x, c.y, c.z};
+            cells |= FLUID_FACE_CELL((int)(out[mine == 0 ? 1 : 0] + middle),
+                                     (int)(out[mine == 2 ? 1 : 2] + middle));
+        }
+    }
+    return cells;
+}
+
 void portal_update(portal_t *p, fluid_t *f, vec3_t gravity, int64_t now_ms)
 {
     p->gravity = gravity;
@@ -300,7 +325,7 @@ void portal_update(portal_t *p, fluid_t *f, vec3_t gravity, int64_t now_ms)
     f->sort = p->sorting;
     /* Out of reach, the face is a wall until the other cube is heard again;
      * the batch on its way waits. */
-    f->open = silent_ms > SILENCE_MS ? 0 : p->their_free;
+    f->open = silent_ms > SILENCE_MS ? 0 : free_cells_here(p);
 }
 
 /* --- Packets ---

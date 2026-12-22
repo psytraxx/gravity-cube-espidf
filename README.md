@@ -191,6 +191,9 @@ curl -H "Authorization: Bearer $TOKEN" \
      --data-binary @build/gravity-cube.bin http://cube.local/ota
 ```
 
+`tools/flash.sh build` does the upload with the host name and token from the
+build's settings, and waits until the cube keeps the new firmware.
+
 `http://cube.local/` shows the running version (from `git describe`) and
 the app slot. If `cube.local` does not resolve, use the IP address the
 monitor logs once Wi-Fi is up. Two more pages help to see what a cube does:
@@ -475,6 +478,7 @@ viewers at <https://psytraxx.github.io/gravity-cube-espidf/>.
 | `main/bmi160.c` | BMI160 over SPI: setup, FIFO reads, double taps |
 | `main/ws2812.c` | WS2812 chain through the `espressif/led_strip` component (RMT) |
 | `main/core/` | Everything that needs no hardware: fluid, colours, frames, the panel map and the fluid's picture on it, assembly pattern, motion filter, IMU sample decoding and batching, cube link messages, knocks, the portal between two cubes, presets, beat detection and the sound palette |
+| `tools/flash.sh` | Updates a cube over Wi-Fi and waits until it keeps the new firmware |
 | `tools/telemetry.py` | Records the telemetry of several cubes |
 | `test/host/` | Unity tests for `main/core`, run on the host |
 | `case/` | Enclosure: generator, STLs and 3D viewers |
