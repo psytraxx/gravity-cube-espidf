@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "esp_check.h"
+#include "esp_timer.h"
 #include "led_strip.h"
 
 static const char *TAG = "ws2812";
@@ -16,6 +17,10 @@ static const char *TAG = "ws2812";
 static led_strip_handle_t s_strip;
 static frame_t s_sent;
 static bool s_have_sent;
+static int64_t s_sent_us;
+
+/* An unchanged frame goes out again after this long. */
+#define RESEND_US 1000000
 
 esp_err_t ws2812_init(int gpio)
 {
@@ -35,7 +40,8 @@ esp_err_t ws2812_init(int gpio)
 
 esp_err_t ws2812_show(const frame_t *frame)
 {
-    if (s_have_sent && memcmp(frame->rgb, s_sent.rgb, sizeof s_sent.rgb) == 0) {
+    if (s_have_sent && esp_timer_get_time() - s_sent_us < RESEND_US &&
+        memcmp(frame->rgb, s_sent.rgb, sizeof s_sent.rgb) == 0) {
         return ESP_OK;
     }
     for (int i = 0; i < LED_COUNT; i++) {
@@ -46,5 +52,6 @@ esp_err_t ws2812_show(const frame_t *frame)
     ESP_RETURN_ON_ERROR(led_strip_refresh(s_strip), TAG, "refresh");
     s_sent = *frame;
     s_have_sent = true;
+    s_sent_us = esp_timer_get_time();
     return ESP_OK;
 }

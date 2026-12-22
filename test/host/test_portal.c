@@ -22,11 +22,15 @@ typedef struct {
 static cube_t a, b;
 static int64_t now;
 static int loss; /* percent of packets lost */
+static int roll; /* quarter turns of B about the line between the cubes */
 
-/* B stands upright, turned by 90 degrees: its y axis is A's -x axis. So
- * A's Right face meets B's Front. */
+/* B is turned by 90 degrees: its y axis is A's -x axis. So A's Right face
+ * meets B's Front. It stands upright unless rolled. */
 static vec3_t to_b(vec3_t v)
 {
+    for (int i = 0; i < roll; i++) {
+        v = v3(v.x, v.z, -v.y);
+    }
     return v3(v.y, -v.x, v.z);
 }
 
@@ -47,6 +51,7 @@ void setUp(void)
     srand(1);
     now = 100000;
     loss = 0;
+    roll = 0;
     cube_init(&a, MAC_A);
     cube_init(&b, MAC_B);
 }
@@ -149,6 +154,31 @@ static void test_level_fluid_rests(void)
 
 /* Tipped towards B, A runs dry, whatever the radio loses; tipped back, the
  * fluid returns. */
+/* Level fluid rests whichever side B lies on, though the cells along the
+ * touching faces then run along different axes. */
+static void test_level_fluid_rests_in_a_rolled_cube(void)
+{
+    for (int r = 0; r < 4; r++) {
+        setUp();
+        roll = r;
+        for (int i = 0; i < 300; i++) {
+            fluid_step(&a.f, DOWN);
+            fluid_step(&b.f, to_b(DOWN));
+        }
+        knock();
+        int crossed = 0;
+        for (int i = 0; i < 300; i++) {
+            const uint8_t seq_a = a.p.batch_seq, seq_b = b.p.batch_seq;
+            run(1, DOWN);
+            crossed += a.p.batch_seq != seq_a ? a.p.batch_n : 0;
+            crossed += b.p.batch_seq != seq_b ? b.p.batch_n : 0;
+        }
+        TEST_ASSERT_EQUAL(PORTAL_OPEN, a.p.state);
+        TEST_ASSERT_LESS_THAN(FLUID_PARTICLES, crossed);
+        TEST_ASSERT_EQUAL(TOTAL, total());
+    }
+}
+
 static void test_pours_and_keeps_every_particle(void)
 {
     loss = 30;
@@ -409,6 +439,7 @@ int main(void)
     RUN_TEST(test_knock_opens_the_touching_faces);
     RUN_TEST(test_other_knocks_open_nothing);
     RUN_TEST(test_level_fluid_rests);
+    RUN_TEST(test_level_fluid_rests_in_a_rolled_cube);
     RUN_TEST(test_pours_and_keeps_every_particle);
     RUN_TEST(test_particles_arrive_where_they_left);
     RUN_TEST(test_sorting_sends_everyone_home);

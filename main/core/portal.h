@@ -64,7 +64,7 @@ typedef struct {
     int leader_face;
     uint8_t turn; /* turn number, leader's axes to follower's */
     turn_t to_me; /* the other cube's axes to this one's */
-    int64_t since_ms, heard_ms;
+    int64_t since_ms, heard_ms; /* in this state; last packet */
 
     /* Last knock of this cube, and of another. */
     portal_knock_t my_knock, their_knock;
@@ -73,7 +73,7 @@ typedef struct {
 
     /* From the other cube's last packet. */
     bool heard, fresh; /* ever in this portal, and since the last update */
-    uint64_t their_free;
+    uint64_t their_free; /* cells of its face, along its own axes */
     vec3_t their_gravity, their_accel; /* in its own axes */
     bool their_sorted, their_closing;
 

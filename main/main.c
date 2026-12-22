@@ -126,7 +126,6 @@ static void pack_milli(int16_t out[3], vec3_t v)
 
 static portal_t s_portal;
 static knock_t s_knock;
-static int64_t s_opened_ms;
 
 /* Limits on the acceleration besides gravity and the rotation rate: above
  * the first pair the cube is being moved, below the second it is still.
@@ -177,13 +176,14 @@ static bool portal_double_tap(void)
     if (s_portal.state != PORTAL_OPEN) {
         return false;
     }
-    if (!s_portal.sorting && now_ms() - s_opened_ms > PORTAL_TAP_GUARD_MS) {
+    if (!s_portal.sorting && now_ms() - s_portal.since_ms > PORTAL_TAP_GUARD_MS) {
         ESP_LOGI(TAG, "Double tap: sorting the fluid back");
         portal_sort(&s_portal, now_ms());
     }
     return true;
 }
 
+#if CONFIG_CUBE_LINK
 static void portal_find_knock(const imu_sample_t *samples, int n, vec3_t gravity,
                               fluid_t *fluid)
 {
@@ -207,6 +207,7 @@ static void portal_find_knock(const imu_sample_t *samples, int n, vec3_t gravity
         ESP_LOGI(TAG, "Knock: jolt (%.2f, %.2f, %.2f) g", jolt.x, jolt.y, jolt.z);
     }
 }
+#endif
 
 static void portal_event(const link_event_t *e, fluid_t *fluid, uint32_t *hue)
 {
@@ -244,10 +245,12 @@ static void portal_log(const fluid_t *fluid, uint32_t loops)
     static portal_state_t s_state = PORTAL_APART;
     static bool s_sorting;
     static int s_face = -1, s_turn;
-    if (s_portal.state != s_state) {
+    static uint16_t s_session;
+    /* A new session can take over from one whose other cube fell silent. */
+    if (s_portal.state != s_state || s_portal.session != s_session) {
         s_state = s_portal.state;
+        s_session = s_portal.session;
         if (s_state == PORTAL_OPEN) {
-            s_opened_ms = now_ms();
             s_face = -1;
         } else if (s_state == PORTAL_APART) {
             ESP_LOGI(TAG, "Portal closed with %d particles, %d of them guests", fluid->n,
@@ -342,8 +345,10 @@ static void assembly_pattern(void)
     assembly_frame(&frame);
     xQueueSend(s_frames, &frame, portMAX_DELAY);
     ota_app_ok();
+    /* Keep handing it over, for panels plugged in later (ws2812.h). */
     for (;;) {
-        vTaskDelay(portMAX_DELAY);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        xQueueSend(s_frames, &frame, portMAX_DELAY);
     }
 }
 #endif
@@ -474,7 +479,9 @@ void app_main(void)
         imu_batch(&imu, samples, n, BMI160_SAMPLE_MS / 1000.0f);
         /* Until the filter has its first reading, gravity is unknown. */
         if (motion.primed) {
+#if CONFIG_CUBE_LINK
             portal_find_knock(samples, n, motion.gravity, &fluid);
+#endif
             portal_find_motion(samples, n, motion.gravity, &imu);
         }
         s_main_at = AT_LINK;
