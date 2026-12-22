@@ -34,10 +34,12 @@ size_t telemetry_format(const telemetry_t *t, char *buf, size_t size)
 {
     const int n = snprintf(
         buf, size,
-        "%lu,%lu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u,%d,%d,%u,%u,%d,%u,%u,%u,%u,%u,%u\n",
+        "%lu,%lu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u,%d,%d,%u,%u,%d,%u,%u,%u,%u,%u,%u,%d,%u,"
+        "%u\n",
         (unsigned long)t->seq, (unsigned long)t->ms, t->accel[0], t->accel[1], t->accel[2],
         t->gravity[0], t->gravity[1], t->gravity[2], t->gyro[0], t->gyro[1], t->gyro[2], t->jump,
         t->jolt[0], t->jolt[1], t->jolt[2], t->flags, t->state, t->face, t->agree, t->open,
-        t->packets, t->rssi, t->batch, t->particles, t->guests, t->physics_us, t->frame_us, t->hue);
+        t->packets, t->rssi, t->batch, t->particles, t->guests, t->physics_us, t->frame_us, t->hue,
+        t->bass_db, t->bass, t->beat);
     return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }

@@ -25,10 +25,13 @@
 #include "inmp441.h"
 #include "knock.h"
 #include "link.h"
+#include "listen.h"
 #include "mic_level.h"
 #include "ota.h"
+#include "palette.h"
 #include "panel.h"
 #include "portal.h"
+#include "preset.h"
 #include "sdkconfig.h"
 #include "telemetry.h"
 #include "view.h"
@@ -274,6 +277,58 @@ static void portal_log(const fluid_t *fluid, uint32_t loops)
     }
 }
 
+static int s_preset; /* PRESET_OTHER for a hue off the list */
+static palette_t s_palette;
+
+/* Fewer colours while a portal is open, so the two fluids, in opposite
+ * hues, stay apart to the eye. */
+#define PORTAL_SPREAD 0.4f
+
+/* Change to a hue, or with PRESET_SOUND_HUE to the sound preset. False
+ * without a microphone for that. */
+static bool set_preset(uint32_t value, uint32_t *hue)
+{
+    const int preset = preset_find(value);
+    if (preset == PRESET_SOUND) {
+        if (!listen_ready()) {
+            return false;
+        }
+        palette_start(&s_palette, *hue);
+    } else {
+        *hue = value;
+    }
+    s_preset = preset;
+    listen_set(preset == PRESET_SOUND);
+    return true;
+}
+
+/* The sound preset's part of a frame: sets the hue and returns the palette,
+ * NULL in any other preset. */
+static const palette_t *sound_colours(uint32_t *hue, uint32_t loops)
+{
+    if (s_preset != PRESET_SOUND) {
+        return NULL;
+    }
+    const sound_reading_t r = listen_read();
+    palette_step(&s_palette, &r);
+    if (s_portal.state != PORTAL_APART) {
+        s_palette.spread *= PORTAL_SPREAD;
+    }
+    if (s_portal.state != PORTAL_APART && !s_portal.leader) {
+        s_palette.hue = (float)*hue; /* the other cube sets the colour */
+    } else {
+        *hue = (uint32_t)s_palette.hue % 360;
+    }
+    s_frame.bass_db = (int8_t)clampf(r.bass_db, INT8_MIN, 0.0f);
+    s_frame.bass = (uint8_t)(100.0f * r.bass);
+    s_frame.beat = r.beat < 0.0f ? 0 : (uint8_t)(1.0f + 100.0f * r.beat);
+    if (loops % LOG_EVERY == 0) {
+        ESP_LOGI(TAG, "Sound: bass %.0f dB, %d beats so far%s", r.bass_db, s_palette.beats,
+                 r.quiet ? ", quiet" : "");
+    }
+    return &s_palette;
+}
+
 #if CONFIG_CUBE_ASSEMBLY_PATTERN
 /* Show the assembly pattern for good. The image counts as working once
  * the pattern is out, so updates over Wi-Fi keep it. */
@@ -357,6 +412,7 @@ void app_main(void)
     mic_test();
 #endif
 
+    listen_start();
     bool have_imu = bmi160_init() == ESP_OK;
     if (!have_imu) {
         ESP_LOGW(TAG, "No BMI160: check the wiring (README.md#wiring). "
@@ -367,7 +423,7 @@ void app_main(void)
     static fluid_t fluid;
     fluid_init(&fluid);
     fluid_populate(&fluid, FLUID_PARTICLES);
-    ESP_LOGI(TAG, "%d fluid particles; double-tap the cube to change colour", FLUID_PARTICLES);
+    ESP_LOGI(TAG, "%d fluid particles; double-tap the cube for the next preset", FLUID_PARTICLES);
     uint32_t hue = FLUID_HUE;
 
     motion_filter_t motion;
@@ -400,10 +456,10 @@ void app_main(void)
             double_tap = false;
         }
         if (double_tap) {
-            /* At least 60 degrees from the last hue, so the change shows. */
-            hue = (hue + 60 + esp_random() % 241) % 360;
-            ESP_LOGI(TAG, "Double tap: hue %lu", (unsigned long)hue);
-            link_send_hue(hue);
+            const uint32_t value = preset_hue(preset_next(s_preset, listen_ready()));
+            set_preset(value, &hue);
+            ESP_LOGI(TAG, "Double tap: %s", preset_name(s_preset));
+            link_send_hue(value);
         }
 
         /* Every sample since the last frame: the gyro is integrated over
@@ -428,8 +484,9 @@ void app_main(void)
                 portal_event(&e, &fluid, &hue);
                 continue;
             }
-            hue = e.value;
-            ESP_LOGI(TAG, "Hue %lu from another cube (%d dBm)", (unsigned long)hue, e.rssi);
+            const bool ok = set_preset(e.value, &hue);
+            ESP_LOGI(TAG, "Hue %u (%s) from another cube (%d dBm)%s", e.value,
+                     preset_name(preset_find(e.value)), e.rssi, ok ? "" : ": no microphone");
         }
 
         const int64_t start = esp_timer_get_time();
@@ -446,7 +503,8 @@ void app_main(void)
         }
         const int64_t physics_us = esp_timer_get_time() - start;
 
-        view_frame(&fluid, hue, &frame);
+        const palette_t *palette = sound_colours(&hue, loops);
+        view_frame(&fluid, hue, palette, &frame);
         s_main_at = AT_FRAME_QUEUE;
         xQueueSend(s_frames, &frame, portMAX_DELAY);
         s_main_at = AT_LOG;

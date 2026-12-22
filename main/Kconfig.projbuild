@@ -59,23 +59,19 @@ config CUBE_MIC_TEST
     help
         For checking the INMP441's wiring: log the microphone's sound
         level five times a second, with a hint on which wire to check if
-        no data comes in. The LEDs stay dark. The fluid does not use the
-        microphone.
+        no data comes in. The LEDs stay dark.
 
 config CUBE_MIC_SCK
     int "Microphone SCK GPIO"
     default 5
-    depends on CUBE_MIC_TEST
 
 config CUBE_MIC_WS
     int "Microphone WS GPIO"
     default 6
-    depends on CUBE_MIC_TEST
 
 config CUBE_MIC_SD
     int "Microphone SD GPIO"
     default 7
-    depends on CUBE_MIC_TEST
 
 config CUBE_TAP_THRESHOLD_MG
     int "Tap threshold (mg)"
@@ -84,7 +80,7 @@ config CUBE_TAP_THRESHOLD_MG
     help
         Jump in acceleration that the BMI160's tap engine counts as a tap,
         in steps of 125 mg. Raise it if sloshing the fluid changes its
-        colour, lower it if double taps are missed.
+        preset, lower it if double taps are missed.
 
 config CUBE_IMU_SPI_MOSI
     int "SPI MOSI GPIO (board SDA)"
@@ -148,7 +144,7 @@ config CUBE_LINK
     default y
     help
         Broadcast double taps over ESP-NOW and take them up from other
-        cubes, so every cube in range changes colour together, and pour
+        cubes, so every cube in range changes preset together, and pour
         fluid between two cubes knocked together. Needs the
         radio: with no Wi-Fi SSID set, the radio still runs, on the
         channel below.

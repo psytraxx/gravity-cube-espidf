@@ -18,7 +18,7 @@ static void test_half_full_cube_lights_bottom_half(void)
     fluid_init(&fluid);
     fluid_populate(&fluid, FLUID_PARTICLES);
     static frame_t frame;
-    view_frame(&fluid, FLUID_HUE, &frame);
+    view_frame(&fluid, FLUID_HUE, NULL, &frame);
     int lit = 0;
     for (uint8_t z = 0; z < CUBE_SIZE; z++) {
         for (uint8_t y = 0; y < CUBE_SIZE; y++) {

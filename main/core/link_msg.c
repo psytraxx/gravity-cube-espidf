@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "preset.h"
+
 link_type_t link_type(const uint8_t *buf, size_t len)
 {
     if (len < 4 || buf[0] != 'G' || buf[1] != 'C' || buf[2] != LINK_VERSION || buf[3] < LINK_HUE ||
@@ -35,7 +37,7 @@ bool link_decode(const uint8_t *buf, size_t len, link_msg_t *m)
         return false;
     }
     const uint16_t value = (uint16_t)(buf[6] | buf[7] << 8);
-    if (value >= 360) {
+    if (value > PRESET_SOUND_HUE) {
         return false;
     }
     m->type = LINK_HUE;

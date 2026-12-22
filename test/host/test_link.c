@@ -1,4 +1,5 @@
 #include "link_msg.h"
+#include "preset.h"
 #include "unity.h"
 
 void setUp(void) {}
@@ -17,6 +18,11 @@ static void test_round_trip(void)
     TEST_ASSERT_EQUAL(LINK_HUE, out.type);
     TEST_ASSERT_EQUAL_HEX16(0xbeef, out.seq);
     TEST_ASSERT_EQUAL(359, out.value);
+
+    const link_msg_t sound = {.type = LINK_HUE, .seq = 1, .value = PRESET_SOUND_HUE};
+    link_encode(&sound, buf);
+    TEST_ASSERT_TRUE(link_decode(buf, sizeof(buf), &out));
+    TEST_ASSERT_EQUAL(PRESET_SOUND_HUE, out.value);
 }
 
 /* Encodes a valid hue message, changes one byte, and decodes it. */
